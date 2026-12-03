@@ -11,12 +11,12 @@
 #   4. WEBSERVER      toont de pagina en geeft de motorhoeken door aan de motoren.
 #
 # Starten:
-#   python3 dev.py            (op de Pi: stuurt de echte motoren aan, zoals motio.py)
-#   python3 dev.py --test A   (motor A/B/C precies 1 omwenteling, controle microstappen)
-#   python3 dev.py --software (elke stap exact geteld i.p.v. geschat met hardware-PWM)
-#   python3 dev.py --blad     (kalibratieblad maken om af te drukken, voor Afstellen → meting)
-#   python dev.py --demo      (op een laptop, zonder GPIO: er beweegt niets)
-#   python3 dev.py --snelheid 2  (tekensnelheid: 1 = origineel, 2 = dubbel, zie SNELHEID)
+#   python3 dev2.py            (op de Pi: stuurt de echte motoren aan, zoals motio.py)
+#   python3 dev2.py --test A --mechanica-los (6400 pulsen voor een losse motor)
+#   python3 dev2.py --software (langzame GPIO-diagnose, maximaal 200 Hz)
+#   python3 dev2.py --blad     (kalibratieblad maken om af te drukken, voor Afstellen → meting)
+#   python dev2.py --demo      (op een laptop, zonder GPIO: er beweegt niets)
+#   python3 dev2.py --snelheid 2  (tekensnelheid: 1 = origineel, 2 = dubbel, zie SNELHEID)
 #
 # Bovenaan het scherm toont een badge wat er aangestuurd wordt:
 #   groen "MOTOREN"  = echte motoren · geel "DEMO" = niets beweegt · rood = geen verbinding
@@ -30,6 +30,7 @@ import glob
 import json
 import math
 import os
+import signal
 import subprocess
 import threading
 import time
@@ -53,7 +54,9 @@ PINNEN = {
     "C": {"step": 18, "dir": 23},   # motor 3 / Z  (step = fysieke pin 12)
 }
 
-ENABLE = 22   # fysieke pin 15, laag = drivers aan
+ENABLE = 22   # fysieke pin 15, laag = drivers aan; externe 4,7 kΩ pull-up naar 3,3 V
+SLEEP = 17    # fysieke pin 11, gezamenlijk: hoog = wakker
+WAKKER_WACHT = 0.002  # DRV8825: minimaal 2 ms voor de eerste STEP-puls
 
 # Draait een motor de verkeerde kant op? Zet hem hier op True.
 OMKEREN = {"A": False, "B": False, "C": False}
@@ -77,7 +80,7 @@ PWM_CHIP = None
 STAPHOEK = 1.8        # graden per volle stap (SY42STH38-1684A)
 # Instelling op ELKE driver apart (jumpers/schakelaars). Controleer met --test A/B/C:
 # draait de as 2 toeren i.p.v. 1, dan staat die driver op de helft (bv. 8 i.p.v. 16).
-MICROSTAPPEN = {"A": 8, "B": 8, "C": 8}   # drivers staan op 1/8 (zoals de simulator)
+MICROSTAPPEN = {"A": 32, "B": 32, "C": 32}  # DRV8825: M0=3,3 V, M1=GND, M2=3,3 V
 
 
 def stappen_per_rad(naam):
@@ -86,10 +89,13 @@ def stappen_per_rad(naam):
 REGEL_HZ = 100        # zo vaak per seconde wordt de snelheid bijgesteld
 KP = 6.0              # hoe hard een achterstand wordt bijgewerkt (1/s)
 MIN_FREQ = 15         # trager dan dit: pulsen uit (stappen/s)
-MAX_FREQ = 2000       # nooit sneller dan dit (stappen/s)
+MAX_FREQ = 4000       # nooit sneller dan dit (stappen/s)
+MAX_SOFTWARE_FREQ = 200  # alleen expliciete diagnosemodus; geen automatische terugval
+DOEL_MARGE = 0.8      # reserve voor de positiecorrectie van de Pi
 MAX_ACHTERSTAND = 0.6   # rad (~35°); meer dan dit = fout, machine stopt
-WATCHDOG = 1.0        # s zonder bericht tijdens beweging = alles stoppen
-RUST_BAND = 2         # stappen (~0,45° bij 1/8): staat het doel stil, dan wordt een kleinere
+WATCHDOG = 0.25       # s zonder geldig bericht tijdens beweging = drivers uit
+VOORSPEL_TIJD = 0.08  # nooit langer vooruit voorspellen met een oude snelheid
+RUST_BAND = 8         # stappen (~0,45° bij 1/32): staat het doel stil, dan wordt een kleinere
                       # fout niet bijgeregeld. Voorkomt tikken/zoemen na het stoppen.
 
 # Tekensnelheid t.o.v. de simulator: 1 = origineel, 2 = twee keer zo snel.
@@ -97,9 +103,18 @@ RUST_BAND = 2         # stappen (~0,45° bij 1/8): staat het doel stil, dan word
 # (snelheid x SNELHEID, versnelling x SNELHEID²), zodat dezelfde marges blijven.
 # Te hoog: de motoren slaan stappen over (tekening verschuift) of de Pi stopt
 # met "kan de simulator niet volgen". Ook in te stellen met --snelheid 2.5
-SNELHEID = 2.0
+SNELHEID = 1.0
 
 AFSLUIT_CODE = "1234"  # code voor de EXIT-knop op het scherm
+
+
+def frequentie_limiet():
+    return MAX_SOFTWARE_FREQ if ALLEEN_SOFTWARE else MAX_FREQ
+
+
+def controleer_frequentie(waarde, maximum):
+    if not math.isfinite(waarde) or not 0 < waarde <= maximum:
+        raise ValueError(f"Pulsfrequentie moet tussen 0 en {maximum} Hz liggen")
 
 
 # ============================================================
@@ -189,6 +204,7 @@ class HardwareStappen:
         return n
 
     def zet_snelheid(self, stappen_per_s):
+        controleer_frequentie(stappen_per_s, MAX_FREQ)
         self._tel()
         nieuw = int(round(1e9 / stappen_per_s))
         duty = nieuw // 2
@@ -232,8 +248,8 @@ class SoftwareStappen:
 
     soort = "software"
 
-    # Elke puls wordt echt geteld (bij de stijgende flank, zoals de driver hem ziet).
-    # Bij hardware-PWM wordt het aantal pulsen alleen geschat uit frequentie x tijd.
+    # Telt uitgegeven GPIO-pulsen, geen gemeten motorbeweging.
+    # Geen inhaalpulsen: na vertraging begint een nieuwe volledige pulsperiode.
 
     def __init__(self, pin):
         self.pin = maak_uitgang(pin, False)
@@ -243,34 +259,63 @@ class SoftwareStappen:
         self.gemeld = 0
         self.wek = threading.Event()   # stop() maakt de puls-lus meteen wakker
         self.draad = None
+        self.fout = None
 
     def verplaatsing(self):
+        if self.fout is not None:
+            raise RuntimeError(f"Software-pulsgenerator gestopt: {self.fout}")
         n = self.geteld - self.gemeld
         self.gemeld += n
         return n
 
     def zet_snelheid(self, stappen_per_s):
+        controleer_frequentie(stappen_per_s, MAX_SOFTWARE_FREQ)
         self.half = 0.5 / stappen_per_s
 
+    def _puls(self, half):
+        self.pin.on()
+        self.geteld += 1
+        # Niet door stop() afbreken: elke hoge en lage fase duurt minstens half.
+        time.sleep(half)
+        self.pin.off()
+        time.sleep(half)
+
     def _lus(self):
-        # Elke puls heeft een vast tijdstip. Duurt een wacht te lang, dan komt
-        # de volgende puls sneller: gemiddeld klopt de snelheid dus wel.
-        volgende = time.perf_counter()
-        while self.aan:
-            self.pin.on()
-            self.geteld += 1
-            volgende += self.half
-            self.wek.wait(max(0.0, volgende - time.perf_counter()))
+        try:
+            while self.aan:
+                # Dezelfde halve periode voor beide flanken, ook bij snelheidswissels.
+                self._puls(self.half)
+        except Exception as fout:
+            self.fout = fout
+        finally:
+            self.aan = False
+            try:
+                self.pin.off()
+            except Exception as fout:
+                self.fout = fout
+
+    def geef_pulsen(self, aantal):
+        """Langzame losse-motortest: tel pulsen, met op- en afbouw van snelheid."""
+        if self.aan or self.draad is not None:
+            raise RuntimeError("Pulsgenerator is al actief")
+        if not isinstance(aantal, int) or aantal <= 0:
+            raise ValueError("Aantal pulsen moet een positief geheel getal zijn")
+        begin = self.geteld
+        deadline = time.monotonic() + 2 * aantal / MAX_SOFTWARE_FREQ + 10
+        try:
+            for i in range(aantal):
+                if time.monotonic() > deadline:
+                    raise TimeoutError("Motortest duurde te lang")
+                # 100 pulsen/s², symmetrisch optrekken en afremmen.
+                freq = min(MAX_SOFTWARE_FREQ, math.sqrt(200 * min(i + 1, aantal - i)))
+                self._puls(0.5 / freq)
+        finally:
             self.pin.off()
-            if not self.aan:
-                break
-            volgende += self.half
-            nu = time.perf_counter()
-            if nu - volgende > 0.05:
-                volgende = nu   # te ver achter: niet alles in één keer inhalen
-            self.wek.wait(max(0.0, volgende - nu))
+        return self.geteld - begin
 
     def start(self):
+        if self.fout is not None:
+            raise RuntimeError(f"Software-pulsgenerator gestopt: {self.fout}")
         if self.aan:
             return
         self.aan = True
@@ -284,7 +329,9 @@ class SoftwareStappen:
         self.aan = False
         self.wek.set()
         if self.draad is not None:
-            self.draad.join(0.1)
+            self.draad.join(1.0)
+            if self.draad.is_alive():
+                raise RuntimeError("Software-pulsgenerator stopt niet")
             self.draad = None
         self.pin.off()
 
@@ -298,8 +345,8 @@ class SoftwareStappen:
 # ============================================================
 
 class DemoUitgang:
-    def __init__(self, *_args, **_kwargs):
-        self.value = False
+    def __init__(self, waarde=False):
+        self.value = waarde
 
     def on(self):
         self.value = True
@@ -338,12 +385,12 @@ class DemoStappen(HardwareStappen):
 
 
 DEMO = False
-ALLEEN_SOFTWARE = False   # --software: geen hardware-PWM, elke stap exact geteld
+ALLEEN_SOFTWARE = False   # --software: langzame diagnose, telt uitgegeven GPIO-pulsen
 
 
 def maak_uitgang(pin, waarde):
     if DEMO:
-        return DemoUitgang()
+        return DemoUitgang(waarde)
     from gpiozero import OutputDevice
     return OutputDevice(pin, initial_value=waarde)
 
@@ -358,8 +405,8 @@ def maak_stappen(pin, chip):
             return HardwareStappen(chip, PWM_CHANNEL[pin])
         except OSError as fout:
             print(f"GPIO {pin}: hardware-PWM mislukt ({fout})")
-    print(f"GPIO {pin}: software-pulsen worden gebruikt")
-    return SoftwareStappen(pin)
+    raise RuntimeError(f"GPIO {pin}: hardware-PWM ontbreekt of kon niet starten. "
+                       "Controleer PWM-configuratie en rechten; --software is alleen diagnose.")
 
 
 # ============================================================
@@ -368,11 +415,16 @@ def maak_stappen(pin, chip):
 
 class As:
 
-    def __init__(self, naam, chip):
+    def __init__(self, naam, chip, test=False):
         self.naam = naam
         self.spr = stappen_per_rad(naam)   # stappen per radiaal voor deze driver
-        self.stappen = maak_stappen(PINNEN[naam]["step"], chip)
-        self.dir = maak_uitgang(PINNEN[naam]["dir"], False)
+        self.stappen = (SoftwareStappen(PINNEN[naam]["step"]) if test else
+                        maak_stappen(PINNEN[naam]["step"], chip))
+        try:
+            self.dir = maak_uitgang(PINNEN[naam]["dir"], False)
+        except Exception:
+            self.stappen.sluit()
+            raise
         # 0 = nog onbekend: de eerste beweging zet de DIR-pin dan altijd juist
         # (anders werd OMKEREN genegeerd tot de eerste richtingswissel).
         self.richting = 0           # +1 of -1 zodra er bewogen wordt
@@ -410,7 +462,7 @@ class As:
     def regel(self, extra_tijd):
         """Een regelstap: snelheid = voorwaarts + correctie op de achterstand."""
         self.verplaatsing_bijwerken()
-        doel = self.doel + self.doel_snelheid * extra_tijd
+        doel = self.doel + self.doel_snelheid * min(extra_tijd, VOORSPEL_TIJD)
         fout = doel - self.positie
 
         # Stilstaand doel: kleine fouten (geschatte PWM-stappen zijn nooit exact)
@@ -432,7 +484,8 @@ class As:
 
         if abs(f) < MIN_FREQ:
             f = math.copysign(MIN_FREQ, fout) if abs(fout) > 1 else 0.0
-        f = max(-MAX_FREQ, min(MAX_FREQ, f))
+        limiet = frequentie_limiet()
+        f = max(-limiet, min(limiet, f))
 
         if f == 0.0:
             self.stappen.stop()
@@ -453,8 +506,10 @@ class As:
         self.corrigeert = False
 
     def sluit(self):
-        self.stappen.sluit()
-        self.dir.close()
+        try:
+            self.stappen.sluit()
+        finally:
+            self.dir.close()
 
 
 # ============================================================
@@ -463,8 +518,8 @@ class As:
 
 class Machine:
 
-    def __init__(self):
-        chip = None if DEMO else zoek_pwm_chip()
+    def __init__(self, regelen=True, test=False):
+        chip = None if DEMO or test or ALLEEN_SOFTWARE else zoek_pwm_chip()
         if DEMO:
             print("DEMO: geen GPIO, motoren worden alleen nagebootst")
         elif chip is None:
@@ -472,60 +527,137 @@ class Machine:
         else:
             print(f"Hardware-PWM gevonden: {chip}")
 
-        self.enable = maak_uitgang(ENABLE, True)   # hoog = drivers uit
-        self.assen = {naam: As(naam, chip) for naam in PINNEN}
+        self.enable = None
+        self.sleep = None
+        self.assen = {}
         self.slot = threading.Lock()
         self.aan = False
         self.fout = ""
+        self.hardware_fout = False
+        self.sluitend = False
+        self.vasthouden = False
+        self.stop_nummer = 0
         self.laatste_bericht = 0.0
-        self.loopt = True
-        threading.Thread(target=self._regellus, daemon=True).start()
+        self.loopt = False
+        self.draad = None
+        try:
+            self.enable = maak_uitgang(ENABLE, True)   # hoog = drivers uit
+            self.sleep = maak_uitgang(SLEEP, False)
+            for naam in PINNEN:
+                self.assen[naam] = As(naam, chip, test=test)
+        except Exception:
+            self.sluit()  # ruim ook een gedeeltelijk gestarte machine op
+            raise
+        if regelen:
+            self.loopt = True
+            self.draad = threading.Thread(target=self._regellus, daemon=True)
+            self.draad.start()
 
     def _drivers(self, aan):
-        self.enable.off() if aan else self.enable.on()
+        if aan:
+            if self.hardware_fout or self.sluitend:
+                raise RuntimeError("Motoren geblokkeerd; herstart het programma")
+            self.sleep.on()
+            time.sleep(WAKKER_WACHT)
+            self.enable.off()
+            time.sleep(0.000005)  # nENBL stabiel vóór STEP (minimaal 650 ns)
+        else:
+            self._alles_stop()
 
     def _alles_stop(self, fout=""):
-        for a in self.assen.values():
-            a.stop()
-        self._drivers(False)
         self.aan = False
+        self.vasthouden = False
+        fouten = []
+        # Eerst de gezamenlijke bruggen blokkeren. Een kapotte sysfs/PWM-write
+        # mag ENABLE of SLEEP nooit overslaan, en ook de andere assen niet.
+        acties = [("ENABLE", self.enable.on)] if self.enable is not None else []
+        acties += [(naam, as_.stop) for naam, as_ in self.assen.items()]
+        if self.sleep is not None:
+            acties.append(("SLEEP", self.sleep.off))
+        for naam, actie in acties:
+            try:
+                actie()
+            except Exception as probleem:
+                fouten.append(f"{naam}: {probleem}")
+        if fouten:
+            self.hardware_fout = True
+            fout = (fout + " · " if fout else "") + "; ".join(fouten)
         if fout:
-            self.fout = fout
-            print("STOP:", fout)
+            self.fout = fout + (" · herstart het programma" if self.hardware_fout else "")
+            print("STOP:", self.fout)
+
+    def noodstop(self):
+        with self.slot:
+            if self.aan:
+                self.vasthouden = True
+                self.stop_nummer += 1
+                try:
+                    for as_ in self.assen.values():
+                        as_.stop()
+                except Exception as fout:
+                    # Vasthouden is alleen mogelijk als alle pulsen echt stoppen.
+                    self.hardware_fout = True
+                    self._alles_stop(f"STOP mislukt: {fout}")
+            return self.status()
 
     def bericht(self, data):
         """Verwerkt een bericht van de browser en geeft de status terug."""
         with self.slot:
-            self.laatste_bericht = time.monotonic()
-            wil_aan = bool(data.get("aan"))
-            assen = data.get("assen", {})
-
-            if not wil_aan:
-                # Power off in de simulator wist ook een eerdere fout
-                if self.aan:
+            try:
+                if self.sluitend:
+                    return self.status()
+                if not isinstance(data, dict) or type(data.get("aan")) is not bool:
+                    raise ValueError("Motorbericht verwacht aan=true of aan=false")
+                if not data["aan"]:
                     self._alles_stop()
-                self.fout = ""
-            elif self.fout:
-                pass   # eerst Power off nodig
-            elif not self.aan:
-                # Bij inschakelen nemen we de simulatorstand als startpunt; er volgt nog geen beweging.
-                for naam, a in self.assen.items():
-                    a.synchroniseer(float(assen[naam][0]))
-                self._drivers(True)
-                self.aan = True
-            elif data.get("sync"):
-                # Afstellen: de machine staat stil, alleen de maten in het model zijn
-                # veranderd. Zelfde fysieke stand, nieuwe hoeken: er volgt geen beweging.
-                for naam, a in self.assen.items():
-                    a.synchroniseer(float(assen[naam][0]))
-            else:
-                # Daarna volgen we bij elk bericht de nieuwe hoek en hoeksnelheid.
-                for naam, a in self.assen.items():
-                    a.nieuw_doel(float(assen[naam][0]), float(assen[naam][1]))
+                    if not self.hardware_fout:
+                        self.fout = ""
+                    return self.status()
+                if self.fout:
+                    return self.status()  # eerst UIT; bij hardwarefout herstart vereist
+                # Oude berichten, inclusief een eerder START, mogen STOP niet opheffen.
+                hervat = data.get("hervat")
+                if self.vasthouden and (type(hervat) is not int or hervat != self.stop_nummer):
+                    return self.status()
+                # Valideer ALLE assen voordat een doel of watchdogtijd verandert.
+                doelen = {}
+                for naam, as_ in self.assen.items():
+                    hoek, snelheid = map(float, data["assen"][naam])
+                    if not math.isfinite(hoek) or not math.isfinite(snelheid):
+                        raise ValueError(f"Motor {naam}: ongeldige hoek of snelheid")
+                    if abs(snelheid * as_.spr) > frequentie_limiet() * DOEL_MARGE + 1e-6:
+                        raise ValueError(f"Motor {naam}: gevraagde snelheid boven pulsgrens")
+                    doelen[naam] = (hoek, snelheid)
+                self.laatste_bericht = time.monotonic()
+                self.vasthouden = False
+                if not self.aan:
+                    for naam, as_ in self.assen.items():
+                        as_.synchroniseer(doelen[naam][0])
+                    self._drivers(True)
+                    self.aan = True
+                elif data.get("sync"):
+                    if any(as_.freq or as_.doel_snelheid for as_ in self.assen.values()):
+                        raise ValueError("Afstellen kan alleen bij stilstand")
+                    for naam, as_ in self.assen.items():
+                        as_.synchroniseer(doelen[naam][0])
+                else:
+                    for naam, as_ in self.assen.items():
+                        as_.nieuw_doel(*doelen[naam])
+            except (ValueError, KeyError, TypeError) as fout:
+                self._alles_stop(f"Ongeldig motorbericht: {fout}")
+            except Exception as fout:
+                self.hardware_fout = True
+                self._alles_stop(f"Motorsturing mislukt: {fout}")
             return self.status()
 
     def status(self):
         return {
+            "driver": "DRV8825",
+            "microstappen": dict(MICROSTAPPEN),
+            "max_doel_freq": frequentie_limiet() * DOEL_MARGE,
+            "positie_gemeten": False,
+            "vasthouden": self.vasthouden,
+            "stop_nummer": self.stop_nummer,
             "aan": self.aan,
             "fout": self.fout,
             "motoren": {
@@ -544,31 +676,41 @@ class Machine:
         while self.loopt:
             start = time.monotonic()
             with self.slot:
-                if self.aan:
-                    stil = start - self.laatste_bericht
-                    # Staat alles stil, dan blijven de drivers gewoon vasthouden
-                    # (bv. terwijl de browser een nieuw patroon voorbereidt).
-                    beweegt = any(a.doel_snelheid or a.freq for a in self.assen.values())
-                    if stil > WATCHDOG and beweegt:
-                        self._alles_stop("Verbinding met de bediening verloren")
-                    else:
-                        for naam, a in self.assen.items():
-                            achter = a.regel(stil)
-                            if abs(achter) > MAX_ACHTERSTAND:
-                                self._alles_stop(
-                                    f"Motor {naam} kan de simulator niet volgen "
-                                    f"({math.degrees(achter):.0f}° achter, "
-                                    f"{a.stappen.soort}-pulsen, {abs(a.freq):.0f} stappen/s)")
-                                break
+                try:
+                    self._regelstap(start)
+                except Exception as fout:
+                    self.hardware_fout = True
+                    self._alles_stop(f"Motorsturing mislukt: {fout}")
             time.sleep(max(0.0, periode - (time.monotonic() - start)))
 
+    def _regelstap(self, nu):
+        if not self.aan or self.vasthouden:
+            return
+        stil = nu - self.laatste_bericht
+        beweegt = any(a.doel_snelheid or a.freq for a in self.assen.values())
+        if stil > WATCHDOG and beweegt:
+            self._alles_stop("Verbinding met de bediening verloren")
+            return
+        for naam, as_ in self.assen.items():
+            achter = as_.regel(stil)
+            if abs(achter) > MAX_ACHTERSTAND:
+                self._alles_stop(f"Motor {naam}: berekende positie wijkt af "
+                                 f"({math.degrees(achter):.0f}°; geen positieterugkoppeling)")
+                break
+
     def sluit(self):
+        self.sluitend = True
         self.loopt = False
         with self.slot:
             self._alles_stop()
-            for a in self.assen.values():
-                a.sluit()
-            self.enable.close()
+            for onderdeel in [*self.assen.values(), self.sleep, self.enable]:
+                if onderdeel is not None:
+                    try:
+                        onderdeel.sluit() if isinstance(onderdeel, As) else onderdeel.close()
+                    except Exception as fout:
+                        print("Afsluiten:", fout)
+        if self.draad is not None:
+            self.draad.join(1.0)
 
 
 # ############################################################
@@ -638,12 +780,12 @@ const DEFAULT_CONFIG=Object.freeze({patternId:'flower5',wordText:'MOTIO',rpmA:.8
  pivotAx:280,pivotAy:180,pivotBx:160,pivotBy:100,paperX:150,paperY:280,paperRadius:105,paperMargin:10,paperThickness:6,paperMass:.45,
  stiffenerThickness:0,hubHeight:5,hubRadius:9.5,hubBoltRadius:6.35,armHardwareMass:.03,crankDensity:1240,loadReserve:1.1,
  motorStepAngle:1.8,motorCurrent:1.68,motorVoltage:2.8,motorHoldingTorque:.36,motorWidth:42.3,motorLength:38,motorShaftDiameter:5,motorMountPitch:31,
- motorSupplyVoltage:24,motorDriveCurrent:1.68,motorStepsPerFullStep:8,motorCurveConditionsConfirmed:0,motorRadialLimit:28,motorRadialReference:20,motorAxialLimit:10,
+ motorSupplyVoltage:12,motorDriveCurrent:1.2,motorStepsPerFullStep:32,motorCurveConditionsConfirmed:0,motorRadialLimit:28,motorRadialReference:20,motorAxialLimit:10,
  rodWidth:24,rodHeight:16,rodWall:3,materialE:1800,density:1240,crankWidth:24,crankHeight:6,rodZA:44,rodZB:65,crankZA:21,crankZB:30,
  baseX:0,baseY:0,baseWidth:358,baseHeight:404,baseThickness:6,bottomThickness:6,boxHeight:112,wallThickness:6,frameBraceX:8,paperZ:23,clearance:3,branch:-1,
  // Direct 1:1 drive: motor and output have the same speed and direction.
  // Keep SIMV7 motion limits. The half-step datasheet curve cannot prove
- // capacity at these low speeds or with the default 1/8 driver setting.
+ // capacity at these low speeds or with the 1/32 driver setting.
  maxRPM:8,maxPaperRPM:16,acceleration:1,paperAcceleration:3,maxPenSpeed:120,maxPenAcceleration:150,
  dragForce:2,verticalForce:2,efficiency:.95,frictionAB:.025,frictionC:.03,rotorInertia:0.0000068,couplingInertia:0.0000005,penMass:.10,
  penDiameter:10,penMinDiameter:6,penMaxDiameter:12,holderRadius:14,jointRadius:20,jointShaftRadius:10,jointBoreRadius:6.5,
@@ -1359,7 +1501,7 @@ function rows(sim,test) {
  add('Mechanische botsingen',area.collisionState,area.proven?'Geen op de bewezen tekenroute':area.reason||'Tekenroute nog niet vrijgegeven','Continue envelopcontrole van de radiale route, inclusief lage krukken, naafbouten en plateau. Andere onveilige motorstanden worden tijdens de simulatie geblokkeerd.');
  add('Problematische singulariteiten',area.singularState,area.proven?'Geen op de bewezen tekenroute':area.reason||'Route nog niet bewezen','Zowel seriële als parallelle marges zijn over volledige route-intervallen begrensd; alle willekeurige krukstanden zijn niet vrijgegeven.');
  const overload=complete&&Object.values(r.minSafety).some(v=>Number.isFinite(v)&&v<1),motorState=overload?'FAIL':'NIET BEWEZEN';
- add('Motoren kunnen de beweging aan',motorState,overload?'Gevraagd koppel te hoog':'Driver en belastingen bevestigen','SY42STH38-1684A: afgelezen koppelcurve geldt voor 24 V, 1,68 A, halfstep en 30–750 RPM. Directe aandrijving gebruikt standaard 1/8 microstepping en blijft onder 30 RPM; de halfstepcurve bewijst dit niet. Houdkoppel 0,36 Nm bewijst geen dynamische capaciteit; belasting, wrijving en inertie zijn ontwerpschattingen.');
+ add('Motoren kunnen de beweging aan',motorState,overload?'Gevraagd koppel te hoog':'Driver en belastingen bevestigen','SY42STH38-1684A: afgelezen koppelcurve geldt voor 24 V, 1,68 A, halfstep en 30–750 RPM. Directe aandrijving gebruikt standaard 1/32 microstepping en blijft onder 30 RPM; de halfstepcurve bewijst dit niet. Houdkoppel 0,36 Nm bewijst geen dynamische capaciteit; belasting, wrijving en inertie zijn ontwerpschattingen.');
  const fitFail=area.proven&&area.minClearanceBound<g.clearance;
  add('Belangrijkste mechanische spelingen',fitFail?'FAIL':'NIET BEWEZEN',area.proven?'Modelvrijloop ≥ '+area.minClearanceBound.toFixed(1)+' mm; passing nog testen':'Vrijloop nog niet bewezen','Het model gebruikt '+g.clearance+' mm minimale vrijloop. Lagerpassing, naafklemming, fabricagetoleranties en papierloop moeten aan het prototype worden gecontroleerd.');
  add('Constructiesterkte PLA en MDF','NIET BEWEZEN',g.material.name+' · MDF-platen '+g.base.thickness+'/'+g.box.wall+'/'+g.paper.thickness+' mm (dek/wand/plateau)','Isotrope rekenschatting voor de PLA-kokerarmen: E '+g.materialE+' MPa, ρ '+g.density+' kg/m³. Doorbuiging van MDF, boutdruk en houtverbindingen zijn niet berekend. Printoriëntatie, kruip, passing en de stijfheid van de gemonteerde MDF-box moeten fysiek worden getest; geometrische vrijloop bewijst de constructiesterkte niet.');
@@ -1574,8 +1716,10 @@ function prepare(config) {
  if(!ik.valid)throw Error('Patroon niet bereikbaar met deze geometrie. Herstel bouwgeometrie.');
  const start=isText(p)?textPoint(0,g,p):null;
  const phaseC=start?g.reachAngle-Math.atan2(start.y,start.x)*180/Math.PI:config.phaseC;
- const rpmC=p.id==='word'?Math.sign(config.rpmC)*Math.min(Math.abs(config.rpmC),textRPM(config,p,g)):
-  p.id==='eigen'||p.id==='kruis'?Math.sign(config.rpmC)*Math.min(Math.abs(config.rpmC),safeRPM(config,p,g)):config.rpmC; // SAMENVATTING
+ // Elk patroon begrenzen vóór de beweging, inclusief VIVES en standaardrozetten.
+ // De vorm blijft gelijk: alleen de profielklok wordt langzamer.
+ const grens=isText(p)?textRPM(config,p,g):safeRPM(config,p,g);
+ const rpmC=Math.sign(config.rpmC)*Math.min(Math.abs(config.rpmC),grens);
  return window.MotioGeometry.normalize({...config,rpmC,phaseA:ik.q.A*180/Math.PI,phaseB:ik.q.B*180/Math.PI,phaseC});
 }
 function pose(config,p,phase,previous) {
@@ -2213,9 +2357,11 @@ const KAL=%KALIBRATIE%;
 // Sneller tekenen: SNELHEID start op de waarde uit de Python-code (--snelheid) en is
 // tijdelijk te wijzigen met de schuifregelaar. Grenzen schalen mee, toerentallen via rpm().
 let SNELHEID=%SNELHEID%;
+const HARDWARE=%PULS_CONFIG%;
 const rpm=r=>r*SNELHEID;
 function snelGrenzen(k){const D=window.MotioGeometry.DEFAULT_CONFIG;
- return {maxRPM:D.maxRPM*k,maxPaperRPM:D.maxPaperRPM*k,maxPenSpeed:D.maxPenSpeed*k,
+ const maxRPM=HARDWARE.max_doel_freq*60/Math.max(...Object.values(HARDWARE.stappen_per_omw));
+ return {maxRPM:Math.min(D.maxRPM*k,maxRPM),maxPaperRPM:Math.min(D.maxPaperRPM*k,maxRPM),maxPenSpeed:D.maxPenSpeed*k,
   acceleration:D.acceleration*k*k,paperAcceleration:D.paperAcceleration*k*k,maxPenAcceleration:D.maxPenAcceleration*k*k};}
 const SNEL={...snelGrenzen(SNELHEID),...(D=>({rpmA:D.rpmA*SNELHEID,rpmB:D.rpmB*SNELHEID,rpmC:D.rpmC*SNELHEID}))(window.MotioGeometry.DEFAULT_CONFIG)};
 let sim;
@@ -2225,6 +2371,7 @@ const paper=new window.MotioRenderers.PaperRenderer($('papier'));
 const STATUS={'POWER OFF':'UIT',INTERLOCK:'GESTOPT',HOMING:'NAAR HOME','NOT HOMED':'HOME NODIG',
  BRAKING:'AFREMMEN',RUNNING:'TEKENEN',PAUSED:'GEPAUZEERD',HOMED:'OP STARTPUNT',COMPLETE:'KLAAR ✓'};
 let pi=null,piFout='',bezig=false,afgesloten=false;
+let stopBezig=false,stopGeneratie=0,hervatNodig=false;
 let woord=sim.config.wordText||'MOTIO';
 let syncNodig=false; // Afstellen terwijl AAN: de Pi moet de nieuwe hoeken overnemen
 let kal=null;        // lopende meting (Afstellen → Start meting)
@@ -2265,20 +2412,26 @@ const motorSnelheid=k=>sim.geometry[k].motorSign*sim.geometry[k].ratio*sim.veloc
 // Fout op de Pi: de echte stand is niet meer zeker, dus met de hand terug naar home.
 function uit(reden){starten=0;uitzetten=0;sim.trip(reden);sim.powered=false;sim.message=reden+' · krukken vrij: zet de pen met de hand in het midden en druk AAN';}
 async function zend(){
- if(bezig||afgesloten)return;bezig=true;
+ if(bezig||afgesloten||stopBezig)return;bezig=true;
+ const generatie=stopGeneratie;
  // Loopt de simulatie trager dan realtime, dan krijgen de motoren ook een
  // lagere snelheid door, zodat ze niet voorlopen en terug moeten.
  const assen={};for(const k of AXES)assen[k]=[motorHoek(k),motorSnelheid(k)*tempo];
  const sync=syncNodig&&sim.powered;   // na Afstellen: zelfde stand, nieuwe hoeken
  try{
-  const res=await fetch('/api/motoren',{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({aan:sim.powered,assen,sync})});
+  const res=await fetch('/api/motoren',{method:'POST',signal:AbortSignal.timeout(200),headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({aan:sim.powered,assen,sync,hervat:hervatNodig?pi?.stop_nummer:null})});
+  if(generatie!==stopGeneratie)return; // een antwoord van vóór STOP negeren
   if(!res.ok)throw Error('HTTP '+res.status);
-  pi=await res.json();piFout='';
+  const antwoord=await res.json();
+  if(generatie!==stopGeneratie)return;
+  pi=antwoord;piFout='';
+  if(!pi.vasthouden)hervatNodig=false;
   if(sync)syncNodig=false;
   if(pi.fout&&sim.powered)uit(pi.fout);   // fout op de Pi stopt ook de simulator
  }catch(e){
-  pi=null;piFout='Geen verbinding met de motoren · start python3 dev.py';
+  if(generatie!==stopGeneratie)return;
+  pi=null;piFout='Geen verbinding met de motoren · start python3 dev2.py';
   if(sim.powered)uit('Verbinding met de motoren verloren');
  }finally{bezig=false;}
 }
@@ -2294,6 +2447,7 @@ function kies(config){
  try{sim.configure(config);}catch(e){return e.message;}
  sim.powered=powered;sim.q=q;sim.setPose(window.MotioMechanics.inspect(sim.config,q));
  sim.message=(sim.pattern?.id==='word'?sim.config.wordText:sim.pattern?.name)+' staat klaar · druk '+(powered?'START':'AAN en dan START');
+ if(Math.abs(sim.config.rpmC)<Math.abs(config.rpmC)-1e-6)sim.message+=' · tempo begrensd door de motoren';
  tekenPatronen();return '';
 }
 function tekenPatronen(){
@@ -2387,6 +2541,7 @@ $('snel').onchange=()=>{
  if(res){SNELHEID=oud;sim.message='Snelheid niet gewijzigd: '+res;return toonSnelheid();}
  const duur=sim.pattern?P.timing(sim.config,sim.pattern,0).duration:0;
  sim.message='Snelheid × '+nieuw+(duur?' · tekening ≈ '+(duur<90?Math.round(duur)+' s':Math.round(duur/60)+' min'):'')+
+  (Math.abs(sim.config.rpmC)<Math.abs(c.rpmC*f)-1e-6?' · tempo begrensd door de motoren':'')+
   ' · druk '+(sim.powered?'START':'AAN en dan START');
  toonSnelheid();
 };
@@ -2444,7 +2599,7 @@ $('afstel-kruis').onclick=()=>{
 tekenAfstel();
 
 // ---------- meting: theorie tegen werkelijkheid ----------
-// Op het plateau ligt het kalibratieblad (python3 dev.py --blad). De pen gaat na
+// Op het plateau ligt het kalibratieblad (python3 dev2.py --blad). De pen gaat na
 // elkaar naar de meetpunten (theorie; het papier draait niet). Bij elk punt tik je
 // aan waar de pen echt staat (werkelijkheid). pasAan() zoekt daarna de maten van
 // kruk, arm en midden die dat verschil het best verklaren. Ook gerekend, maar niet
@@ -2494,7 +2649,7 @@ function pasAan(cfg,qh,punten){
 }
 function meetTekst(){
  const t=$('meet-tekst'),N=KAL_PUNTEN.length;
- if(!kal)t.innerHTML='<b>Meting</b> · theorie tegen werkelijkheid. Maak het blad met <code>python3 dev.py --blad</code>, druk af op 100 %, '+
+ if(!kal)t.innerHTML='<b>Meting</b> · theorie tegen werkelijkheid. Maak het blad met <code>python3 dev2.py --blad</code>, druk af op 100 %, '+
   'leg het midden op de as en de rode 0°-lijn op de markering. Pen in het midden, AAN, dan Start meting.';
  else if(kal.fase==='rijden')t.innerHTML='Pen gaat naar punt <b>'+(kal.i+1)+'</b> van '+N+'…';
  else if(kal.fase==='meten'){const m=kal.meting,d=KAL_PUNTEN[kal.i];
@@ -2615,7 +2770,22 @@ $('home-nee').onclick=()=>{
 $('knop-home').onclick=()=>{starten=0;sim.home(VASTE_HOME);};
 $('knop-pauze').onclick=()=>{starten=0;sim.pause();};
 $('knop-wis').onclick=()=>sim.clearTrace();
-$('noodstop').onclick=()=>{starten=0;uitzetten=0;sim.trip('STOP ingedrukt · START gaat verder · UIT zet de drivers uit');};
+$('noodstop').onclick=async()=>{
+ if(stopBezig)return;
+ stopBezig=true;stopGeneratie++;hervatNodig=false;starten=0;uitzetten=0;
+ sim.trip('STOP · motoren houden vast · START rijdt opnieuw naar het patroonstartpunt');
+ try{
+  const res=await fetch('/api/stop',{method:'POST',signal:AbortSignal.timeout(200),
+   headers:{'Content-Type':'application/json'},body:'{}'});
+  if(!res.ok)throw Error('HTTP '+res.status);
+  pi=await res.json();piFout='';
+  if(pi.fout||!pi.aan){uit(pi.fout||'Motoren uit');return;}
+  // Gebruik de berekende stopstand, zodat START geen oude schermstand nastreeft.
+  for(const k of AXES)sim.q[k]=pi.motoren[k].hoek/(sim.geometry[k].motorSign*sim.geometry[k].ratio);
+  sim.setPose(window.MotioMechanics.inspect(sim.config,sim.q));
+ }catch(e){uit('Geen bevestiging van STOP');}
+ finally{stopBezig=false;}
+};
 
 // UIT: tijdens het tekenen eerst rustig afremmen, dan de drivers uit.
 // Daarna draaien de krukken vrij en kun je de machine met de hand in home zetten.
@@ -2640,14 +2810,15 @@ function naTekening(){
 
 // START (na AAN) doet de rest: HOME indien nodig → tekenen.
 $('knop-start').onclick=()=>{
- if(!sim.powered)return;
+ if(!sim.powered||stopBezig)return;
+ if(pi?.vasthouden)hervatNodig=true;
  starten=1;sim.message='Starten…';
 };
 function startVolgorde(){
  if(!starten)return;
  if(!sim.powered){starten=0;return;}
  if(starten===1){
-  if(!pi?.aan)return;   // wacht tot de motoren echt aan staan
+  if(!pi?.aan||pi.vasthouden)return;   // wacht op inschakelen of bewust hervatten
   if(sim.homed&&!sim.fault&&!sim.patternComplete){sim.play();starten=0;return;}
   sim.home();starten=sim.homing?2:0;   // HOME mislukt = melding blijft staan
   return;
@@ -2787,7 +2958,8 @@ function toon(){
  const v=$('verbinding'),soorten=pi?[...new Set(Object.values(pi.motoren).map(m=>m.soort))]:[];
  const demo=soorten.includes('demo');
  v.className='badge '+(!pi?'bad':demo?'warn':'ok');
- v.textContent=!pi?'GEEN MOTOREN':demo?'DEMO · geen echte motoren':'MOTOREN '+(s.powered?'AAN':'klaar')+' · '+soorten.join(', ');
+ v.textContent=!pi?'GEEN MOTOREN':demo?'DEMO · geen echte motoren':'DRV8825 · 1/32 · MOTOREN '+(s.powered?'AAN':'klaar')+' · '+soorten.join(', ');
+ v.title='Positie is berekend uit pulsen; geen sensoren voor gemiste stappen of blokkering.';
  $('patroon-naam').textContent=s.pattern?(s.pattern.id==='word'?s.config.wordText:s.pattern.name):'Geen patroon';
  $('knop-voorbeeld').setAttribute('aria-pressed',String(!!s.showPreview));
  // Papier alleen opnieuw tekenen als er iets veranderd is
@@ -2843,6 +3015,10 @@ def maak_pagina():
     return (PAGINA.replace("%SIMULATIE%", SIMULATIE)
             .replace("%KALIBRATIE%", json.dumps(laad_kalibratie()))
             .replace("%KALPUNTEN%", json.dumps(KAL_PUNTEN))
+            .replace("%PULS_CONFIG%", json.dumps({
+                "max_doel_freq": frequentie_limiet() * DOEL_MARGE,
+                "stappen_per_omw": {n: round(stappen_per_rad(n) * 2 * math.pi) for n in PINNEN},
+            }))
             .replace("%SNELHEID%", json.dumps(SNELHEID))
             .encode("utf-8"))
 
@@ -2941,6 +3117,9 @@ browser = None
 
 def afsluiten():
     """EXIT-knop: motoren uit, browser dicht, server stoppen."""
+    with machine.slot:
+        machine.sluitend = True
+        machine._alles_stop()
     time.sleep(0.5)   # het antwoord moet eerst nog bij de browser raken
     print("Afsluiten via de EXIT-knop")
     if browser is not None:
@@ -2975,6 +3154,8 @@ class Bediening(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(lengte))
             if self.path == "/api/motoren":
                 antwoord = machine.bericht(data)
+            elif self.path == "/api/stop":
+                antwoord = machine.noodstop()
             elif self.path == "/api/kalibratie":
                 try:
                     antwoord = {"ok": True, "maten": bewaar_kalibratie(data)}
@@ -3011,42 +3192,30 @@ def open_browser(url):
 
 
 def test_omwenteling(naam):
-    """Draait één motor traag precies 1 omwenteling vooruit (zoals in motio.py).
+    """6400 getelde GPIO-pulsen voor een motor met losgekoppelde mechanica.
 
-    Draait de as minder dan een volle toer, dan staan de drivers op meer
-    microstappen dan MICROSTAPPEN (bv. half = dubbel zoveel). Meer dan een
-    toer: minder microstappen. Pas MICROSTAPPEN aan tot het klopt."""
-    m = Machine()
-    a = m.assen[naam]
-    stappen = round(a.spr * 2 * math.pi)
-    duur = 4.0
-    print(f"Motor {naam}: {stappen} stappen = 1 omwenteling in {duur:.0f} s "
-          f"({a.stappen.soort}-pulsen, MICROSTAPPEN[{naam!r}] = {MICROSTAPPEN[naam]})")
-    # In de simulator is een positieve hoek MET DE KLOK MEE, van bovenaf gezien.
-    print(f"Kijk van BOVENAF: de {'plateau' if naam == 'C' else 'kruk'} moet MET DE KLOK MEE (rechtsom) draaien.")
-    print(f"Draait hij tegen de klok in? Zet dan bovenaan OMKEREN['{naam}'] = "
-          f"{not OMKEREN[naam]} (nu {OMKEREN[naam]}).")
-    with m.slot:
-        a.synchroniseer(0.0)
+    De gezamenlijke ENABLE bekrachtigt alle drie de motoren. Alleen de
+    gekozen as krijgt pulsen. Dit meet geen werkelijk afgelegde motorhoek.
+    """
+    m = Machine(regelen=False, test=True)
+    try:
+        a = m.assen[naam]
+        stappen = round(a.spr * 2 * math.pi)
+        print(f"Losse motor {naam}: {stappen} GPIO-pulsen, maximaal {MAX_SOFTWARE_FREQ} Hz, met snelheidsopbouw.")
+        print("Van bovenaf rechtsom verwacht; controleer richting en één volledige omwenteling visueel.")
+        a.zet_richting(1)
         m._drivers(True)
         m.aan = True
-    begin = time.monotonic()
-    try:
-        while True:
-            t = min(duur, time.monotonic() - begin)
-            with m.slot:
-                m.laatste_bericht = time.monotonic()
-                a.nieuw_doel(2 * math.pi * t / duur, 2 * math.pi / duur if t < duur else 0.0)
-            if t >= duur and abs(a.positie - stappen) < 2:
-                break
-            if time.monotonic() - begin > duur + 5:
-                print("Haalt de omwenteling niet op tijd")
-                break
-            time.sleep(0.02)
-        time.sleep(0.5)
-        print(f"Klaar: {a.positie:.0f} stappen geteld. Staat de as terug in dezelfde stand?")
+        geteld = a.stappen.geef_pulsen(stappen)
+        if geteld != stappen:
+            raise RuntimeError(f"Motortest mislukt: {geteld} van {stappen} pulsen uitgegeven")
+        print(f"Klaar: {geteld} GPIO-pulsen uitgegeven; controleer de echte asstand.")
     finally:
         m.sluit()
+
+
+def stop_signaal(_nummer, _frame):
+    raise KeyboardInterrupt
 
 
 def main():
@@ -3058,16 +3227,20 @@ def main():
     p.add_argument("--demo", action="store_true",
                    help="zonder GPIO, om de interface op een laptop te testen")
     p.add_argument("--test", choices=["A", "B", "C"],
-                   help="draai deze motor precies 1 omwenteling (controle microstappen)")
+                   help="geef één omwenteling aan pulsen aan een losse motor; vereist --mechanica-los")
+    p.add_argument("--mechanica-los", action="store_true",
+                   help="bevestig dat de mechanica losgekoppeld is voor --test")
     p.add_argument("--geen-browser", action="store_true",
                    help="Chromium niet automatisch openen")
     p.add_argument("--software", action="store_true",
-                   help="software-pulsen i.p.v. hardware-PWM: elke stap wordt exact geteld")
+                   help="langzame GPIO-diagnose (maximaal 200 Hz), zonder inhaalpulsen")
     p.add_argument("--blad", action="store_true",
                    help="maak het kalibratieblad (SVG) om af te drukken op ware grootte")
     p.add_argument("--snelheid", type=float, default=SNELHEID,
                    help="tekensnelheid t.o.v. de simulator (1 = origineel, 2 = dubbel)")
     args = p.parse_args()
+    if args.test and not args.mechanica_los:
+        p.error("--test vereist --mechanica-los: koppel eerst de mechanica los")
     if not 0.25 <= args.snelheid <= 4:
         p.error("--snelheid moet tussen 0.25 en 4 liggen")
     SNELHEID = args.snelheid
@@ -3088,12 +3261,17 @@ def main():
         except ImportError:
             print("gpiozero niet gevonden: dit is geen Raspberry Pi (of gpiozero ontbreekt).")
             print("Op de Pi:      sudo apt install python3-gpiozero")
-            print("Op een laptop: python dev.py --demo")
+            print("Op een laptop: python dev2.py --demo")
             return
 
+    # SIGTERM (bijvoorbeeld systemd stop) doorloopt dezelfde opruiming als Ctrl+C.
+    signal.signal(signal.SIGTERM, stop_signaal)
     # De motortest gebruikt de machine rechtstreeks en start daarom geen webserver.
     if args.test:
-        test_omwenteling(args.test)
+        try:
+            test_omwenteling(args.test)
+        except (RuntimeError, OSError, TimeoutError) as fout:
+            p.exit(1, f"Motortest mislukt: {fout}\n")
         return
 
     try:
@@ -3101,19 +3279,20 @@ def main():
     except OSError:
         print(f"Poort {args.poort} is bezet. Draait MOTIO al? Of kies --poort 8081")
         return
-    machine = Machine()
-    print("Motoren:", ", ".join(f"{n} = {a.stappen.soort}" for n, a in machine.assen.items()))
-    url = f"http://localhost:{args.poort}/"
-    print(f"MOTIO bediening: {url}   (stoppen: Ctrl+C)")
-    if not args.geen_browser:
-        browser = open_browser(url)
     try:
+        machine = Machine()
+        print("Motoren:", ", ".join(f"{n} = {a.stappen.soort}" for n, a in machine.assen.items()))
+        url = f"http://localhost:{args.poort}/"
+        print(f"MOTIO bediening: {url}   (stoppen: Ctrl+C)")
+        if not args.geen_browser:
+            browser = open_browser(url)
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
-        machine.sluit()
+        if machine is not None:
+            machine.sluit()
         print("Motoren uit")
 
 
