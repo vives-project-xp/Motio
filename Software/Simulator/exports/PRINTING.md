@@ -50,6 +50,41 @@ python tests/print-parts.py --pen2-only
 
 Gebruik de Python-pakketten uit `tests/requirements-print.txt`. De aparte [manifest](print-pen2-manifest.json) en [STL-controle](print-pen2-validation.json) horen bij PEN2; die controle bewijst de gesloten mesh en geometrische doorgangen, niet de fysieke klemkracht.
 
+## PEN3 en KNOB2 · M3-penklem aan de overkant, ingekapselde moeren
+
+**PEN3** vervangt PEN2. De penklem (schroefgat, drukblokkamer en moervak) zit aan de overkant van de asklem. Daardoor loopt de klemsleuf over de **volle hoogte** van de houder. Beide moeren zijn **M3** en zitten **volledig ingekapseld**: je steekt ze erin tijdens een printpauze. **KNOB2** is de handknop voor de M3-penklemschroef.
+
+| | PEN2 | PEN3 |
+|---|---|---|
+| Penklem | kant van de sleuf | overkant, M3-gat Ø3,4 |
+| Penklemmoer | M4, open vak | M3, ingekapseld, hoek naar onder |
+| Asklemmoer (klemoor) | M3, open vak, oren 8 mm hoog | M3, ingekapseld, hoek naar onder; oren 12 mm hoog |
+| Klemsleuf | onderste 10 mm | volle hoogte |
+| Drukblokkamer | tot 9,5 mm uit het midden | tot 8,5 mm, zodat er 0,8 mm PLA voor de moer blijft |
+
+Beide moeren staan rechtop met een **hoek naar onder**. Zo zakt de moer vanzelf in de V van het vak, recht op de schroefas. Boven de moer lopen de wanden recht omhoog tot 3,8 mm boven de schroefas. Bij de pauze ligt de moer daardoor **volledig onder het printoppervlak** en kan de nozzle erover zonder ertegen te stoten. Daarboven sluit een dak van 45° het vak zonder support. Het vak is 5,7 mm breed, smaller dan de hoekmaat van de moer (6,35 mm), zodat de moer niet kan meedraaien. Om plaats te maken voor dat dak zijn de **klemoren 12 mm hoog** in plaats van 8 mm. De asklembout zit nog altijd 4 mm boven het bed.
+
+Print rechtop zoals aangeleverd. Zet in de slicer twee pauzes. Bij 0,2 mm lagen pauzeer je **vóór de laag op**:
+
+| Pauze | Vóór de laag op | Moer | Bovenkant moer · begin van het dak |
+|---|---:|---|---|
+| 1 | **7,6 mm** | M3 in het klemoor van de asklem (het oor zonder boutkop) | 7,07 · 7,8 mm |
+| 2 | **14,6 mm** | M3 van de penklem, tegenover de sleuf | 14,07 · 14,8 mm |
+
+Andere laagdikte: pauzeer wanneer de print net boven de bovenkant van de moer is en nog onder het begin van het dak. Laat de moer met een hoek naar onder in het vak vallen; ze zakt vanzelf op haar plaats en mag niet boven de print uitsteken. Hervat dan de print.
+
+Geometrisch nagekeken met manifold3d (zie `print-parts.py --revisions`): de penas schuift erin, de sleuf is over de volle hoogte vrij, beide schroefdoorgangen zijn vrij, en een echte M3-moer past met de hoek naar onder in elk vak, kan niet draaien en kan er na het printen niet meer uit. Fysiek is PEN3 nog niet getest.
+
+Opnieuw maken vanuit `Software/Simulator`:
+
+```powershell
+node tests/export.js --revisions
+python tests/print-parts.py --revisions
+python tests/cad-parts.py --revisions-only
+```
+
+Brongeometrie: `pen3Part()` en `knob2Part()` in [fabrication.js](../js/fabrication.js).
+
 ## Laserbestanden
 
 Alle houtdelen zijn **6 mm MDF**. Per type zijn er een SVG en DXF:

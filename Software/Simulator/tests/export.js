@@ -3,6 +3,12 @@ global.window=global;
 for(const f of ['math','machineGeometry','kinematics','paperTransform','singularityAnalysis','collisionDetection','structuralEstimate','motorAnalysis','mechanics','validation','bom','bubbleText','patterns','simulation','renderers','fabrication'])require('../js/'+f+'.js');
 const folder=path.resolve(__dirname,'../exports');fs.mkdirSync(folder,{recursive:true});
 const sim=new MotioSimulation.Simulation();
+if(process.argv.includes('--revisions')){
+ const parts=[MotioFabrication.pen3Part(sim.geometry),MotioFabrication.knob2Part(sim.geometry)];
+ fs.writeFileSync(path.join(folder,'print-revisions-manifest.json'),JSON.stringify({material:'PLA',parts},null,2));
+ console.log('PEN3 and KNOB2 manifest exported. Original V7 exports retained.');
+ process.exit(0);
+}
 if(process.argv.includes('--pen2-only')){
  fs.writeFileSync(path.join(folder,'print-pen2-manifest.json'),JSON.stringify({material:'PLA',parts:[MotioFabrication.pen2Part(sim.geometry)]},null,2));
  console.log('PEN2 replacement manifest exported. Original V7 exports retained.');

@@ -77,5 +77,52 @@ function pen2Part(g){
   clampBolt:'M3x20',physicalValidation:false};
  return item;
 }
-window.MotioFabrication={parts,entities,svg,dxf,layout,layoutSVG,printParts,pen2Part};
+// M3 hardware for PEN3 and KNOB2. Pockets keep the clearance of the existing M3 pocket.
+const M3={hole:1.7,nutRadius:3.3,knobPocket:2.6,trapThick:2.8,trapWall:3.8};
+// Captive nut trap, corner down: the nut centres itself in the V on the screw axis. Above the
+// nut the walls run straight up to trapWall, so at the print pause the nut lies fully below the
+// print and the nozzle passes over it; then a 45° roof closes the pocket without support.
+// Built from shapes print-parts.py already cuts: hexagon + box + a square on its corner (roof).
+function nutTrap(at,axis){
+ const half=M3.nutRadius*Math.cos(Math.PI/6),wall=M3.trapWall,thick=M3.trapThick;
+ const across=axis.angle?{w:2*half,l:thick}:{w:thick,l:2*half};
+ return {holes:[{...axis,...at,r:M3.nutRadius,h:thick,segments:6},
+   {...axis,...at,z:at.z+wall,r:half,h:thick,segments:4}],
+  slots:[{...at,z:at.z+wall/2,...across,h:wall}]};
+}
+// PEN3: the pen clamp moves opposite the shaft clamp, so the slot can run the full height.
+// Both M3 nuts are captive, inserted during a print pause.
+function pen3Part(g){
+ const item=pen2Part(g);
+ item.id='PEN3';item.name='PLA-penhouder met doorlopende sleuf en ingekapselde M3-moeren';item.filename='MOTIO-V7-PEN3.stl';
+ const sections=item.parts.filter(p=>p.id==='holder'||p.id==='holderCollar');
+ const bottom=Math.min(...sections.map(p=>p.z-p.h/2)),middle=bottom+11;
+ for(const s of sections){
+  const z=middle-s.z,bore=s.holes.find(h=>!h.axis),trap=nutTrap({x:-10.7,y:0,z},{axis:'x'});
+  // Pad chamber ends at 8.5 mm (was 9.5) to leave 0.8 mm of PLA before the nut.
+  s.holes=[bore,{axis:'x',x:-10,y:0,z,r:M3.hole,h:12},{axis:'x',x:-6.5,y:0,z,r:4.4,h:4},...trap.holes];
+  s.slots=[{x:12,y:0,z,w:24,l:2,h:24},...trap.slots];
+ }
+ // Ears grow from 8 to 12 mm high to fit the trap's roof; the bolt stays 4 mm above the bed.
+ for(const ear of item.parts.filter(p=>p.id.startsWith('holderEar'))){
+  ear.z+=2;ear.h=12;ear.holes=[{...ear.holes[0],z:-2}];
+  if(ear.id==='holderEar1'){const trap=nutTrap({x:1.5,y:.65,z:-2},{axis:'x',angle:Math.PI/2});ear.holes.push(...trap.holes);ear.slots=trap.slots;}
+ }
+ for(const p of item.parts){p.bom='PEN3';p.mount='PEN3';}
+ item.revision={replaces:'MOTIO-V7-PEN2.stl',penClamp:'M3, opposite the shaft clamp',slot:'full height',
+  captiveNuts:['M3 pen clamp','M3 shaft clamp'],nutOrientation:'corner down',padChamberEnd:8.5,earHeight:12,
+  physicalValidation:false};
+ return item;
+}
+function knob2Part(g){
+ const item=structuredClone(printParts(g).find(p=>p.id==='KNOB'));
+ item.id='KNOB2';item.name='PLA-handknop voor M3-penklemschroef';item.filename='MOTIO-V7-KNOB2.stl';
+ const knob=item.parts[0],face=knob.w/2;
+ knob.holes=[{axis:'x',x:0,y:0,r:M3.hole,h:10},
+  {axis:'x',x:face+.05-M3.knobPocket/2,y:0,r:M3.nutRadius,h:M3.knobPocket,segments:6}];
+ knob.bom='KNOB2';knob.mount='KNOB2';
+ item.revision={replaces:'MOTIO-V7-KNOB.stl',screw:'M3',physicalValidation:false};
+ return item;
+}
+window.MotioFabrication={parts,entities,svg,dxf,layout,layoutSVG,printParts,pen2Part,pen3Part,knob2Part};
 })();

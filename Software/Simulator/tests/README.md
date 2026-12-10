@@ -33,9 +33,12 @@ node tests/patterns.test.js
 | `render-preview.js` | Maakt de voorbeeldafbeeldingen (PNG) in exports |
 | `print-parts.py` | Maakt de STL-bestanden voor 3D-printen. Vereist Python en `requirements-print.txt` |
 | `step-parts.py` | Maakt 17 bewerkbare CAD-solids als STEP, uit beide printmanifests plus de passingproeven. Vereist Python en `requirements-cad.txt`. Leest elke STEP opnieuw in en controleert de solid |
+| `cad-parts.py` | Maakt per printonderdeel een parametrisch Fusion-script en een SolidCraft-ontwerp (`.sc`) met tijdlijn en benoemde maten. Code in [cad/](cad/). Vereist `solidcraft-cli` (of `--skip-solidcraft`). Bouwt elke `.sc` opnieuw en vergelijkt met `step-validation.json` |
 | `serve.js` | Kleine lokale webserver om de simulator te bekijken |
 
 Voor alleen de herziene PEN2-asklem: `node tests/export.js --pen2-only`, daarna `python tests/print-parts.py --pen2-only`. Dit maakt een aparte STL, manifest en meshcontrole zonder de oorspronkelijke V7-bestanden te overschrijven. Zie [printinstructies](../exports/PRINTING.md#pen2--herziene-asklem).
+
+Voor de herziene PEN3 (M3-penklem aan de overkant, ingekapselde moeren) en KNOB2: `node tests/export.js --revisions`, daarna `python tests/print-parts.py --revisions`. Dat schrijft `print-revisions-manifest.json`, de STL's en `print-revisions-validation.json`, met de pauzehoogtes voor de moeren. Zie [printinstructies](../exports/PRINTING.md#pen3-en-knob2--m3-penklem-aan-de-overkant-ingekapselde-moeren).
 
 Voor de Fusion-bestanden, nadat manifests en STL's zijn bijgewerkt:
 

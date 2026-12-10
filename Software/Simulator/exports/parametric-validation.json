@@ -1,0 +1,402 @@
+{
+  "units": "mm",
+  "sources": {
+    "print-manifest.json": "c9ad9471e19658c93d2a5645dbc0eee6627822b46983ef36fa96bb4b712eb56a",
+    "print-pen2-manifest.json": "26c49c6b4ed86cddc88b5d22b8f14ae302752407bcb562a441220c5ed3cad49d",
+    "print-revisions-manifest.json": "13ee8ba1e58e6a77bf29f185684cb2c2cee4db2861d261e8e1505fefff6f3d7b"
+  },
+  "parts": [
+    {
+      "id": "K-A",
+      "parameters": 11,
+      "fusion_script": "fusion/K-A_kruk/K-A_kruk.py",
+      "solidcraft": {
+        "dimensions_mm": [
+          94.0,
+          34.0,
+          6.0
+        ],
+        "volume_mm3": 13219.214289,
+        "faces": 14,
+        "reference_file": "MOTIO-V7-K-A.step",
+        "max_dimension_error_mm": 2.93e-07,
+        "relative_volume_error": 2.705e-09,
+        "parameter_check": {
+          "parameter": "kruk_arm_lengte",
+          "from_mm": 48.0,
+          "to_mm": 50.4,
+          "volume_mm3": 13237.120044
+        },
+        "sha256": "da10c81efe0c29c92e989529cc0a3702e51c5a91a14044806124e19823d92c73"
+      }
+    },
+    {
+      "id": "K-B",
+      "parameters": 13,
+      "fusion_script": "fusion/K-B_kruk/K-B_kruk.py",
+      "solidcraft": {
+        "dimensions_mm": [
+          94.0,
+          34.0,
+          10.0
+        ],
+        "volume_mm3": 15438.435343,
+        "faces": 16,
+        "reference_file": "MOTIO-V7-K-B.step",
+        "max_dimension_error_mm": 2.9e-07,
+        "relative_volume_error": 2.499e-09,
+        "parameter_check": {
+          "parameter": "kruk_arm_lengte",
+          "from_mm": 48.0,
+          "to_mm": 50.4,
+          "volume_mm3": 15456.341102
+        },
+        "sha256": "942b42ad6049ffd4e7a8cb10c7772581e55312017836f522b95329e447760dcc"
+      }
+    },
+    {
+      "id": "E-A",
+      "parameters": 5,
+      "fusion_script": "fusion/E-A_elleboogbus/E-A_elleboogbus.py",
+      "solidcraft": {
+        "dimensions_mm": [
+          14.0,
+          14.0,
+          16.5
+        ],
+        "volume_mm3": 1543.904294,
+        "faces": 6,
+        "reference_file": "MOTIO-V7-E-A.step",
+        "max_dimension_error_mm": 0.0,
+        "relative_volume_error": 2.07e-10,
+        "parameter_check": {
+          "parameter": "elleboogbus_d",
+          "from_mm": 14.0,
+          "to_mm": 14.7,
+          "volume_mm3": 1772.694706
+        },
+        "sha256": "313615ef435b0143cdb9796f9ddd65f092a8f66d2261c998c48a229c73653937"
+      }
+    },
+    {
+      "id": "L-A",
+      "parameters": 16,
+      "fusion_script": "fusion/L-A_penarm/L-A_penarm.py",
+      "solidcraft": {
+        "dimensions_mm": [
+          215.0,
+          40.0,
+          16.0
+        ],
+        "volume_mm3": 45579.088624,
+        "faces": 22,
+        "reference_file": "MOTIO-V7-L-A.step",
+        "max_dimension_error_mm": 3.13e-07,
+        "relative_volume_error": 1.894e-09,
+        "parameter_check": {
+          "parameter": "penarm_lengte",
+          "from_mm": 150.0,
+          "to_mm": 157.5,
+          "volume_mm3": 45851.32141
+        },
+        "sha256": "370fca27225b5c4929b3630e9d6b80e751ca34b71563284665af3cc405e16cdf"
+      }
+    },
+    {
+      "id": "E-B",
+      "parameters": 5,
+      "fusion_script": "fusion/E-B_elleboogbus/E-B_elleboogbus.py",
+      "solidcraft": {
+        "dimensions_mm": [
+          14.0,
+          14.0,
+          28.5
+        ],
+        "volume_mm3": 2726.148441,
+        "faces": 6,
+        "reference_file": "MOTIO-V7-E-B.step",
+        "max_dimension_error_mm": 0.0,
+        "relative_volume_error": 2.9e-11,
+        "parameter_check": {
+          "parameter": "elleboogbus_d",
+          "from_mm": 14.0,
+          "to_mm": 14.7,
+          "volume_mm3": 3144.282642
+        },
+        "sha256": "24fcd326d47383193a1f79adfeaafefc730e4d0da7dc366a1d56b2495908fce3"
+      }
+    },
+    {
+      "id": "L-B",
+      "parameters": 16,
+      "fusion_script": "fusion/L-B_penarm/L-B_penarm.py",
+      "solidcraft": {
+        "dimensions_mm": [
+          195.0,
+          40.0,
+          16.0
+        ],
+        "volume_mm3": 41499.088726,
+        "faces": 22,
+        "reference_file": "MOTIO-V7-L-B.step",
+        "max_dimension_error_mm": 6.3e-08,
+        "relative_volume_error": 3.9e-10,
+        "parameter_check": {
+          "parameter": "penarm_lengte",
+          "from_mm": 130.0,
+          "to_mm": 136.5,
+          "volume_mm3": 41612.480834
+        },
+        "sha256": "ea6a6e3ef2e54bb545ae52b0368f088330ca0a910b0af18d539d8917991b87e0"
+      }
+    },
+    {
+      "id": "E-SPACER",
+      "parameters": 3,
+      "fusion_script": "fusion/E-SPACER_afstandbus-elleboog/E-SPACER_afstandbus-elleboog.py",
+      "solidcraft": {
+        "dimensions_mm": [
+          12.0,
+          12.0,
+          4.5
+        ],
+        "volume_mm3": 259.558385,
+        "faces": 4,
+        "reference_file": "MOTIO-V7-E-SPACER.step",
+        "max_dimension_error_mm": 0.0,
+        "relative_volume_error": 1.53e-10,
+        "parameter_check": {
+          "parameter": "afstandbus_d",
+          "from_mm": 12.0,
+          "to_mm": 12.6,
+          "volume_mm3": 311.724531
+        },
+        "sha256": "433e696806cfb47e7ac718b0ee28164f739cc1c9d6b4a8ad910411e9b36c039c"
+      }
+    },
+    {
+      "id": "P",
+      "parameters": 5,
+      "fusion_script": "fusion/P_penas/P_penas.py",
+      "solidcraft": {
+        "dimensions_mm": [
+          24.0,
+          24.0,
+          50.0
+        ],
+        "volume_mm3": 9621.480931,
+        "faces": 6,
+        "reference_file": "MOTIO-V7-P.step",
+        "max_dimension_error_mm": 0.0,
+        "relative_volume_error": 2.2e-11,
+        "parameter_check": {
+          "parameter": "penas_d",
+          "from_mm": 19.9,
+          "to_mm": 20.895,
+          "volume_mm3": 11056.086173
+        },
+        "sha256": "99f7d07e06d978737a220cabf9fc344c96bf8110506552cfd6fe41793f2fc100"
+      }
+    },
+    {
+      "id": "SP-P",
+      "parameters": 3,
+      "fusion_script": "fusion/SP-P_bus-tussen-penlagers/SP-P_bus-tussen-penlagers.py",
+      "solidcraft": {
+        "dimensions_mm": [
+          24.0,
+          24.0,
+          14.0
+        ],
+        "volume_mm3": 1846.816657,
+        "faces": 4,
+        "reference_file": "MOTIO-V7-SP-P.step",
+        "max_dimension_error_mm": 0.0,
+        "relative_volume_error": 1.84e-10,
+        "parameter_check": {
+          "parameter": "lagerbus_d",
+          "from_mm": 24.0,
+          "to_mm": 25.2,
+          "volume_mm3": 2495.995363
+        },
+        "sha256": "ee9eff1a25015adcf61588d618c6bb3769724f4a481d193a13e1f62136a56ee1"
+      }
+    },
+    {
+      "id": "SP-P-TOP",
+      "parameters": 3,
+      "fusion_script": "fusion/SP-P-TOP_bus-boven-penlager/SP-P-TOP_bus-boven-penlager.py",
+      "solidcraft": {
+        "dimensions_mm": [
+          24.0,
+          24.0,
+          9.5
+        ],
+        "volume_mm3": 1253.197017,
+        "faces": 4,
+        "reference_file": "MOTIO-V7-SP-P-TOP.step",
+        "max_dimension_error_mm": 0.0,
+        "relative_volume_error": 3.83e-10,
+        "parameter_check": {
+          "parameter": "bovenbus_d",
+          "from_mm": 24.0,
+          "to_mm": 25.2,
+          "volume_mm3": 1693.711139
+        },
+        "sha256": "f1d4f6fefc8bb340382895a4f8e241a4dc51302cb2660018a7ce941453c75c3c"
+      }
+    },
+    {
+      "id": "PEN",
+      "parameters": 24,
+      "fusion_script": "fusion/PEN_penhouder/PEN_penhouder.py",
+      "solidcraft": {
+        "dimensions_mm": [
+          35.0,
+          28.0,
+          22.0
+        ],
+        "volume_mm3": 9379.619501,
+        "faces": 37,
+        "reference_file": "MOTIO-V7-PEN.step",
+        "max_dimension_error_mm": 0.0,
+        "relative_volume_error": 1.23184e-07,
+        "parameter_check": {
+          "parameter": "penhouder_d",
+          "from_mm": 28.0,
+          "to_mm": 29.4,
+          "volume_mm3": 10658.101181
+        },
+        "sha256": "ba3711dcba692fc15a4d9e120cdb9301217c3ca090a8b1566bda408d061629e1"
+      }
+    },
+    {
+      "id": "BUSH",
+      "parameters": 9,
+      "fusion_script": "fusion/BUSH_penbus/BUSH_penbus.py",
+      "solidcraft": {
+        "dimensions_mm": [
+          16.0,
+          16.0,
+          15.0
+        ],
+        "volume_mm3": 719.213202,
+        "faces": 10,
+        "reference_file": "MOTIO-V7-BUSH.step",
+        "max_dimension_error_mm": 0.0,
+        "relative_volume_error": 1.664225e-06,
+        "parameter_check": {
+          "parameter": "penbus_d",
+          "from_mm": 13.0,
+          "to_mm": 13.65,
+          "volume_mm3": 888.534795
+        },
+        "sha256": "f01b753dc45a8fac20db55a3199b80c91c5859decb0fd4713e63a9f1573732ec"
+      }
+    },
+    {
+      "id": "PAD",
+      "parameters": 3,
+      "fusion_script": "fusion/PAD_drukblok/PAD_drukblok.py",
+      "solidcraft": {
+        "dimensions_mm": [
+          2.0,
+          6.0,
+          6.0
+        ],
+        "volume_mm3": 72.0,
+        "faces": 6,
+        "reference_file": "MOTIO-V7-PAD.step",
+        "max_dimension_error_mm": 0.0,
+        "relative_volume_error": 0.0,
+        "parameter_check": {
+          "parameter": "drukblok_breedte",
+          "from_mm": 2.0,
+          "to_mm": 2.1,
+          "volume_mm3": 75.6
+        },
+        "sha256": "873838f8e6bf94d19dd1f3653e26e18855f5c3480b8c6d35c777f33bfd9cafd5"
+      }
+    },
+    {
+      "id": "KNOB",
+      "parameters": 7,
+      "fusion_script": "fusion/KNOB_handknop/KNOB_handknop.py",
+      "solidcraft": {
+        "dimensions_mm": [
+          16.0,
+          16.0,
+          6.0
+        ],
+        "volume_mm3": 1354.670964,
+        "faces": 14,
+        "reference_file": "MOTIO-V7-KNOB.step",
+        "max_dimension_error_mm": 0.0,
+        "relative_volume_error": 4.043e-09,
+        "parameter_check": {
+          "parameter": "handknop_breedte",
+          "from_mm": 6.0,
+          "to_mm": 6.3,
+          "volume_mm3": 1425.432368
+        },
+        "sha256": "5c26ef565132cfbc1afa984ccbb3de616bb271827758eb209c1eb4b8201fd8e2"
+      }
+    },
+    {
+      "id": "PEN2",
+      "parameters": 26,
+      "fusion_script": "fusion/PEN2_penhouder-nieuwe-asklem/PEN2_penhouder-nieuwe-asklem.py",
+      "solidcraft": {
+        "dimensions_mm": [
+          35.0,
+          28.0,
+          22.0
+        ],
+        "volume_mm3": 8764.067555,
+        "faces": 37,
+        "reference_file": "MOTIO-V7-PEN2.step",
+        "max_dimension_error_mm": 0.0,
+        "relative_volume_error": 1.3118e-07,
+        "parameter_check": {
+          "parameter": "asklem_kraag_d",
+          "from_mm": 25.0,
+          "to_mm": 26.25,
+          "volume_mm3": 9021.980522
+        },
+        "sha256": "b831549fe93c9c426dac2ea49c6dff393a6c50567d90a137083448efc31fd63e"
+      }
+    },
+    {
+      "id": "PEN3",
+      "parameters": 36,
+      "fusion_script": "fusion/PEN3_penhouder-m3-ingekapseld/PEN3_penhouder-m3-ingekapseld.py",
+      "solidcraft": {
+        "volume_mm3": 8975.260228,
+        "reference_file": null,
+        "parameter_check": {
+          "parameter": "asklem_kraag_d",
+          "from_mm": 25.0,
+          "to_mm": 26.25,
+          "volume_mm3": 9233.173195
+        },
+        "sha256": "4796067afa2e5c094c26ea7e8099d9ea8341577987fea1dcf3d6e4292127f344"
+      }
+    },
+    {
+      "id": "KNOB2",
+      "parameters": 7,
+      "fusion_script": "fusion/KNOB2_handknop-m3/KNOB2_handknop-m3.py",
+      "solidcraft": {
+        "volume_mm3": 1432.529465,
+        "reference_file": null,
+        "parameter_check": {
+          "parameter": "handknop_breedte",
+          "from_mm": 6.0,
+          "to_mm": 6.3,
+          "volume_mm3": 1505.645011
+        },
+        "sha256": "d095cc24f3da2f7bd394b695bd9310b2baba4e2ace5f0c139c063917c5d8ad7a"
+      }
+    }
+  ]
+}

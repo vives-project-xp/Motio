@@ -15,6 +15,55 @@ STEP bevat **geen oorspronkelijke Fusion-schetsen, maatconstraints of feature-ti
 
 De bestanden zijn automatisch met OpenCascade opnieuw ingelezen en gecontroleerd, niet handmatig in Fusion getest. Resultaten staan in [step-validation.json](step-validation.json): één geldige solid per bestand, behoud van afmetingen en volume na STEP-export, en vergelijking met de bestaande STL. Kleine verschillen met de STL komen door de 96-hoekige benadering van ronde vlakken in de mesh; STEP gebruikt exacte cirkels.
 
+## Parametrisch bewerken (Fusion en SolidCraft)
+
+Wil je een maat aanpassen en het onderdeel laten meegroeien, gebruik dan de parametrische versies in plaats van STEP. Fusion en SolidCraft zijn verschillende programma's met elk een eigen formaat. Daarom is er per programma een eigen bestand, beide gemaakt uit hetzelfde recept:
+
+| Programma | Bestand | Openen |
+|---|---|---|
+| SolidCraft | `solidcraft/<code>_<naam>.sc`, bv. `P_penas.sc` | Gewoon openen. De tijdlijn en parameters zitten erin |
+| Autodesk Fusion | `fusion/<code>_<naam>/<code>_<naam>.py`, bv. `fusion/P_penas/P_penas.py` | **Utilities → Add-Ins → Scripts and Add-Ins → + → Script or add-in from my computer**, kies de map en klik **Run**. Het script maakt een nieuw ontwerp en bouwt het onderdeel op. Bewaar het daarna als Fusion-ontwerp |
+
+Elk onderdeel is opgebouwd zoals in de simulator: elk blok (ring, balk, oor …) is een eigen body, met daarin zijn boring, gaten, moervakken en sleuven weggesneden. Daarna worden de blokken samengevoegd en in printligging gedraaid (stap **Printligging**).
+
+Maten pas je aan via **Modify → Change Parameters** (Fusion) of het parametervenster (SolidCraft). Elke parameter heeft een Nederlandse naam en een korte uitleg in de kolom *Comment*. Zo werken de namen:
+
+- **Ronde gaten en buitenmaten zijn diameters** (`_d`), **moervakken een sleutelwijdte** (`_sw`, de maat tussen twee vlakke kanten), en verder `_hoogte`, `_diepte`, `_breedte`, `_lengte`, `_wand`.
+- **Gelijke gaten delen één parameter.** De vier naafboutgaten van een kruk zijn samen `naafbout_gat_d`; bij PEN2 veranderen kraag en penhouder samen.
+
+De belangrijkste namen bij PEN en PEN2:
+
+| Parameter | Wat is het? |
+|---|---|
+| `penas_boring_d`, `penas_boring_diepte` | De boring waarin de holle penas (onderdeel P) steekt: de asklem |
+| `pengat_d` | Het gat waar de pen zelf door gaat |
+| `klemsleuf_breedte` | De spleet die de asklem laat veren |
+| `asklem_bout_gat_d`, `asklem_moer_sw` | Bout en moer die de asklem dichttrekken (in de klemoren) |
+| `klemschroef_gat_d`, `penklem_moer_sw` | Schroef en moer die de pen vastklemmen (M4 bij PEN en PEN2, M3 bij PEN3) |
+| `drukblok_kamer_d` | De kamer voor het drukblok (PAD) |
+| `asklem_kraag_d`, `penhouder_d` | Buitendiameter van de kraag (alleen PEN2) en van de penhouder |
+
+In de tijdlijn heten de stappen naar hun onderdeel, bijvoorbeeld *penhouder penas boring* of *klemoor_moer m3 moer*.
+
+Let op:
+- **Posities liggen vast.** Alleen afmetingen (stralen, hoogtes, breedtes, wanddiktes) zijn parameters. Een gat blijft op dezelfde plek staan als je de ring hoger maakt.
+- **Printligging na een wijziging.** De laatste stap draait en verschuift het onderdeel met een vaste waarde. Na een flinke wijziging ligt de onderkant misschien niet meer precies op z=0. Leg het onderdeel dan in de slicer op zijn vlak.
+- De SolidCraft-bestanden zijn automatisch opnieuw opgebouwd en vergeleken met de STEP-bestanden: zelfde volume, afmetingen en ligging, alle schetsen volledig bepaald, en een maat veranderen bouwt het onderdeel zonder fouten opnieuw op. Zie [parametric-validation.json](parametric-validation.json).
+- De **Fusion-scripts zijn niet in Fusion zelf getest**, alleen nagelopen met een nagebootste Fusion-omgeving. Meldt Fusion een fout, dan toont het script de foutmelding.
+- De passingproeven (`fit-coupon`, `shaft-coupon`) hebben geen parametrische versie. Daarvoor blijft de STEP.
+- PEN3 en KNOB2 hebben geen STEP. Hun `.sc` wordt vergeleken met de STL uit `print-revisions-validation.json` (op 1% volume en 0,05 mm). Ontbreekt dat rapport, dan meldt `cad-parts.py` dat er niets te vergelijken valt.
+
+Opnieuw maken, vanuit `Software/Simulator` (vereist SolidCraft met `solidcraft-cli` op het PATH, of de omgevingsvariabele `MOTIO_SOLIDCRAFT_CLI`):
+
+```powershell
+python tests/cad-parts.py               # alle onderdelen
+python tests/cad-parts.py --pen2-only   # enkel PEN2
+python tests/cad-parts.py --revisions-only   # enkel PEN3 en KNOB2
+python tests/cad-parts.py --skip-solidcraft   # enkel de Fusion-scripts
+```
+
+Opnieuw maken overschrijft `solidcraft/` en `fusion/`. Sla je eigen bewerkte versie dus onder een andere naam op.
+
 ## Opnieuw genereren
 
 Vanuit `Software/Simulator`, in een Python-omgeving met [requirements-cad.txt](../tests/requirements-cad.txt):

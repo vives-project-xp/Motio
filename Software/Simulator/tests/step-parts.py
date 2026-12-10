@@ -32,15 +32,17 @@ def box(w, length, h):
     return cq.Solid.makeBox(w, length, h).translate((-w / 2, -length / 2, -h / 2))
 
 
-def cylinder(r, h, center, axis='z', angle=0, segments=None):
+def cylinder(r, h, center, axis='z', angle=0, segments=None, spin=0):
     if axis not in ('x', 'z'):
         raise ValueError(f'Unsupported cylinder axis: {axis}')
     if segments is not None and segments < 3:
         raise ValueError('A polygon needs at least three sides')
     if segments is not None and segments < 96:
         # The manifest radius is the circumradius, also for hexagonal pockets.
-        points = [(r * math.cos(2 * math.pi * i / segments),
-                   r * math.sin(2 * math.pi * i / segments)) for i in range(segments)]
+        # spin turns the polygon about its own axis, as in print-parts.py.
+        turn = math.radians(spin)
+        points = [(r * math.cos(2 * math.pi * i / segments + turn),
+                   r * math.sin(2 * math.pi * i / segments + turn)) for i in range(segments)]
         solid = cq.Workplane('XY').polyline(points).close().extrude(h).val().translate((0, 0, -h / 2))
     else:
         solid = cq.Solid.makeCylinder(r, h, cq.Vector(0, 0, -h / 2))
@@ -75,7 +77,7 @@ def primitive(b):
     for hole in b.get('holes', []):
         at = tuple(b[k] + hole.get(k, 0) for k in ('x', 'y', 'z'))
         solid = solid.cut(cylinder(hole['r'], hole['h'], at, hole.get('axis', 'z'),
-                                   hole.get('angle', 0), hole.get('segments')))
+                                   hole.get('angle', 0), hole.get('segments'), hole.get('spin', 0)))
     for slot in b.get('slots', []):
         cutter = rotate(box(slot['w'], slot['l'], slot.get('h', b['h'] + 2)),
                         (0, 0, math.degrees(slot.get('angle', 0))))
