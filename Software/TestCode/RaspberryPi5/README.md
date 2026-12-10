@@ -1,12 +1,7 @@
-# Testcode Raspberry Pi 5
+# Oud Pi-testprogramma
 
-## Wat is dit?
-[testcode_rpi5.py](testcode_rpi5.py): een klein Python-programma met een venster (tkinter) om de drie motoren handmatig te laten draaien. De STEP-pulsen komen uit de hardware-PWM van de Pi. Lukt dat niet, dan valt het terug op software-pulsen.
+[testcode_rpi5.py](testcode_rpi5.py) toont een venster met knoppen voor snelheid, richting, starten en stoppen. Het probeert hardware-PWM en kan terugvallen op softwarepulsen.
 
-## Gebruik
-Op de Pi: `python3 testcode_rpi5.py`.
+Dit programma gebruikt dezelfde STEP-, DIR- en ENABLE-pinnen, maar **stuurt geen SLEEP-pinnen aan**. Het is daarom geen compleet testprogramma voor de huidige DRV8825-bedrading.
 
-Hardware-PWM moet eerst één keer aangezet worden, zie [de opstartgids](../../../Documentation/Pi-opstarten.md#5-hardware-pwm-aanzetten). Pinnen en bedrading staan in [Hardware/Schemas](../../../Hardware/Schemas/README.md).
-
-## Let op
-Het bestand heette vroeger `motio.py`. Op de Pi kan het nog zo heten, de echte applicatie is [Pi-Interface/motio.py](../../Pi-Interface/motio.py).
+Gebruik voor de nieuwe opstelling de instructies bij [Pi-Interface](../../Pi-Interface/README.md) en de [opstartgids](../../../Documentation/Pi-opstarten.md). De aansluitingen staan in de [GPIO-tabel](../../../Hardware/Schemas/README.md).

@@ -1,15 +1,21 @@
 # Architectuur
 
-## Wat is dit?
-De overzichtstekening van het hele Motio-systeem: welke onderdelen er zijn en hoe ze met elkaar verbonden zijn.
+Het touchscreen toont de bediening. De Raspberry Pi 5 berekent de aansturing en geeft STEP-, DIR-, ENABLE- en SLEEP-signalen aan drie DRV8825-drivers. Elke driver stuurt één motor aan.
 
-![Architectuur van Motio](assets/ArchitectuurFoto1.png)
+```mermaid
+flowchart LR
+    UI[Touchscreen en Pi-interface] --> Pi[Raspberry Pi 5]
+    Pi --> A[DRV8825 A]
+    Pi --> B[DRV8825 B]
+    Pi --> C[DRV8825 C]
+    A --> MA[Motor A: penarm]
+    B --> MB[Motor B: penarm]
+    C --> MC[Motor C: papier]
+    V[12 V motorvoeding] --> A
+    V --> B
+    V --> C
+```
 
-## Inhoud
-| Bestand | Wat is het? |
-|---|---|
-| [Architectuur.drawio](Architectuur.drawio) | De bron. Open met [draw.io](https://app.diagrams.net) of de VS Code-extensie. **Pas het schema hier aan.** |
-| [assets/ArchitectuurFoto1.png](assets/ArchitectuurFoto1.png), [assets/ArchitectuurFoto2.png](assets/ArchitectuurFoto2.png) | Exports van het schema, handig voor in documenten en de README |
+De actuele pinindeling staat in de [GPIO-tabel](../README.md#gpio-tabel).
 
-## Onderhoud
-Pas je het schema aan, exporteer dan opnieuw naar PNG en vervang de foto's. Anders loopt de afbeelding achter op de bron.
+[Architectuur.drawio](Architectuur.drawio) bevat nog de oudere gShield-tekening en is niet bijgewerkt naar DRV8825. De eerdere exports en schema's staan in het [archief](https://github.com/vives-project-xp/Motio/tree/archive/Hardware/Schemas/Architectuur).

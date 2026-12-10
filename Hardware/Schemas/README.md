@@ -1,35 +1,42 @@
-# Schemas
+# Aansluitingen — Raspberry Pi 5 en DRV8825
 
-## Wat is dit?
-De tekeningen die uitleggen hoe de elektronica is aangesloten en hoe het systeem in elkaar zit.
+Elke motor heeft een eigen DRV8825-driver. Motor A en B bewegen de penarmen; motor C draait het papier. De drivers krijgen 12 V en delen hun massa met de Raspberry Pi.
 
-## Waarom staat het hier?
-Het is documentatie bij de hardware: je hebt het nodig als je kabels aansluit, niet als je code schrijft. Daarom staat het in `Hardware` en niet in `Documentation`.
+## GPIO-tabel
 
-## Hoe is het aangesloten?
-Drie stappenmotoren worden aangestuurd door een Raspberry Pi 5, via een Synthetos gShield v5b als driverkaart. De gShield is ontworpen als shield voor een Arduino; wij sluiten hem aan op de GPIO-header van de Pi.
+GPIO-nummers zijn BCM-nummers. Het getal bij **pin** is de fysieke positie op de 40-pins header.
 
-Een Python-programma op de Pi maakt de stap- en richtingssignalen, met een grafische interface. Het testprogramma staat in [Software/TestCode](../../Software/TestCode/RaspberryPi5/README.md), de eigenlijke applicatie in [Software/Pi-Interface](../../Software/Pi-Interface/README.md).
+| DRV8825 | Driver A | Driver B | Driver C |
+| --- | --- | --- | --- |
+| STEP | GPIO12 · pin 32 | GPIO13 · pin 33 | GPIO18 · pin 12 |
+| DIR | GPIO5 · pin 29 | GPIO6 · pin 31 | GPIO23 · pin 16 |
+| SLEEP | GPIO17 · pin 11 | GPIO24 · pin 18 | GPIO25 · pin 22 |
+| ENABLE | GPIO22 · pin 15 | GPIO22 · pin 15 | GPIO22 · pin 15 |
 
-```mermaid
-flowchart LR
-    Pi["Raspberry Pi 5<br/>(GPIO)"] -->|"STEP / DIR / ENABLE"| G["gShield v5b<br/>3 drivers"]
-    G --> A["Motor A<br/>kruk A"]
-    G --> B["Motor B<br/>kruk B"]
-    G --> C["Motor C<br/>plateau"]
-```
+ENABLE is gezamenlijk: laag schakelt de drivers in. De drie SLEEP-draden zijn apart aangesloten.
 
-De verbinding tussen de Pi en de gShield volgt de pinindeling hieronder. De pinnummers per as staan ook in de [opstartgids](../../Documentation/Pi-opstarten.md#4-bedrading).
+**Nog afstemmen:** `dev2.py` gebruikt momenteel één gezamenlijke SLEEP op GPIO17. De code bedient GPIO24 en GPIO25 nog niet. Zie de [Pi-interface](../../Software/Pi-Interface/README.md).
 
-![Pinindeling Raspberry Pi 5 naar gShield](assets/Pi-gShield-pinlayout.png)
+## Overige aansluitingen
 
-![De gShield v5b-kaart](assets/gShield.png)
+Voor alle drie de drivers geldt:
 
-## Inhoud
-| Bestand of map | Wat zie je? |
-|---|---|
-| `assets/Pi-gShield-pinlayout.png` | Welke Pi-pin met welke gShield-pin verbonden is |
-| `assets/gShield.png` | De gShield v5b-kaart met aansluitingen |
-| [Architectuur/](Architectuur/README.md) | Overzichtstekening van het hele systeem (bewerkbaar met draw.io) |
+| Aansluiting | Verbinding |
+| --- | --- |
+| RESET | 3,3 V |
+| M0 | 3,3 V |
+| M1 | GND |
+| M2 | 3,3 V |
+| VMOT | +12 V |
+| GND | Gemeenschappelijke massa van Pi en motorvoeding |
+| A1 / A2 | Eerste motorspoel |
+| B1 / B2 | Tweede motorspoel |
 
-Meer over de kaart zelf: [Research/gShield-v5b](../../Research/gShield-v5b/gShield-v5b.md).
+M0/M1/M2 geven **1/32 microstepping**. Bij een motor van 1,8° zijn dat 6.400 pulsen per omwenteling. Het aansluitschema gebruikt bij elke driver een condensator van 100 µF tussen VMOT en GND.
+
+## Meer informatie
+
+- [Overzicht van het systeem](Architectuur/README.md).
+- [DRV8825-documentatie](../../Research/DRV8825/README.md) en [aansluit-PDF](../../Research/Datasheets/DRV8825/Motio-DRV8825-aansluitingen-1-32.pdf).
+- [Pi opstarten](../../Documentation/Pi-opstarten.md).
+- [Oude gShield-schema's in het archief](https://github.com/vives-project-xp/Motio/tree/archive/Hardware/Schemas).

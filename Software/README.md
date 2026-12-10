@@ -1,28 +1,15 @@
 # Software
 
-## Wat is dit?
-Alles wat **draait**: de simulator in de browser en de code op de Raspberry Pi die de echte motoren aanstuurt.
+| Map | Waarvoor? |
+| --- | --- |
+| [Pi-Interface](Pi-Interface/README.md) | Touchscreen-bediening en motorbesturing op de Raspberry Pi 5 |
+| [Simulator](Simulator/README.md) | Patronen en het mechanische ontwerp bekijken zonder motoren |
+| [TestCode](TestCode/README.md) | Ouder Pi-testprogramma voor losse motortests |
 
-## Waarom staat het hier?
-Software en hardware hebben een andere levenscyclus. Je bouwt de kast één keer, de code verander je regelmatig. De fysieke onderdelen staan in [Hardware](../Hardware/README.md).
+## Welke versie gebruik je?
 
-## Inhoud
-| Map | Wat zit erin? | Wanneer open je dit? |
-|---|---|---|
-| [Simulator](Simulator/README.md) | Webapp (SIMV7): berekent de beweging, toont patronen, bevat ook het ontwerp, de onderdelenlijst en de montagehandleiding | Je wilt een patroon bekijken of het ontwerp begrijpen |
-| [Pi-Interface](Pi-Interface/README.md) | Python-server op de Pi: zet de motorstanden van de simulator om in pulsen | Je wilt de echte motoren laten draaien |
-| [TestCode](TestCode/README.md) | Kleine testprogramma's voor Raspberry Pi 5 en Arduino | Je wilt enkel testen of een motor of driver werkt |
+De DRV8825-versie staat in **Pi-Interface/dev2.py** en gebruikt 1/32 microstepping. De SLEEP-aansturing moet nog worden afgestemd op de drie aparte SLEEP-draden. De [Pi-interface-README](Pi-Interface/README.md) legt dit uit en beschrijft ook de twee oudere bestanden die nog in die map staan.
 
-## Hoe werkt het samen?
-```mermaid
-flowchart LR
-    Gebruiker["Gebruiker<br/>touchscreen"] --> Sim["Simulator<br/>(in de browser)"]
-    Sim -->|"hoek en snelheid<br/>van motor A, B, C"| Pi["Pi-Interface<br/>(motio.py op de Pi)"]
-    Pi -->|"STEP / DIR pulsen"| Driver["gShield<br/>+ 3 motoren"]
-    Test["TestCode"] -.->|"rechtstreeks, zonder simulator"| Driver
-```
-De simulator is **de baas**: patronen, Home en veiligheidscontroles zitten daarin. De Pi-Interface volgt alleen.
+De losse simulator bevat geen verbinding met de motoren. Zijn standaardinstelling is nog 1/8 microstepping; de bedieningspagina in dev2.py gebruikt 1/32.
 
-## Let op
-- De Pi-Interface is gebaseerd op de oudere simulator **SIMV5**. De huidige simulator is SIMV7. De koppeling met SIMV7 is dus nog niet gemaakt (zie [Pi-Interface](Pi-Interface/README.md)).
-- Oudere simulatorversies (SIMV1 t.e.m. SIMV6) staan op de [archiefbranch](https://github.com/vives-project-xp/Motio/tree/archive/Software/WARD-SIM).
+De [opstartgids](../Documentation/Pi-opstarten.md) beschrijft het gebruik op de Pi. De [archiefbranch](https://github.com/vives-project-xp/Motio/tree/archive/Software) bevat eerdere simulatoren, de oude Pi-interface en Arduino-code.

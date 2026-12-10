@@ -1,21 +1,7 @@
-# TestCode
+# Testcode
 
-## Wat is dit?
-Kleine programma's om **de hardware te testen**, los van de simulator. Handig om te zien of een motor, driver of pin werkt voor je de volledige software gebruikt.
+[RaspberryPi5](RaspberryPi5/README.md) bevat een ouder vensterprogramma om de drie motoren handmatig te laten draaien.
 
-## Waarom staat het hier?
-Het zijn tijdelijke hulpmiddelen, geen onderdeel van de eigenlijke applicatie. Daarom staan ze apart van [Simulator](../Simulator/README.md) en [Pi-Interface](../Pi-Interface/README.md).
+Het programma heeft geen SLEEP-aansturing voor de huidige DRV8825-bedrading. Voor de DRV8825-versie en de beschikbare losse motortest: zie [Pi-Interface](../Pi-Interface/README.md).
 
-## Inhoud
-| Map | Voor welk bord? | Wat doet het? |
-|---|---|---|
-| [RaspberryPi5/](RaspberryPi5/README.md) | Raspberry Pi 5 | Venster met knoppen om de drie motoren te laten draaien, met hardware-PWM |
-| [Arduino/](Arduino/README.md) | Arduino + gShield | Stuurt de drie motoren aan via UART-commando's |
-
-## Welke gebruik ik?
-```mermaid
-flowchart TD
-    Start{"Wat heb je?"} -->|"Raspberry Pi 5 + gShield"| Pi["RaspberryPi5/"]
-    Start -->|"Arduino + gShield"| Ard["Arduino/"]
-    Start -->|"Wil je de hele machine laten tekenen"| Int["Pi-Interface"]
-```
+De vroegere [Arduino-/gShield-testcode](https://github.com/vives-project-xp/Motio/tree/archive/Software/TestCode/Arduino) staat in het archief.
