@@ -43,7 +43,7 @@ De DRV8825-versie van de Pi-interface is `dev2.py`. **De SLEEP-aansturing in die
 
 ## Software en ontwerp
 
-De [losse simulator](Software/Simulator/index.html) toont patronen, woorden, een 2D/3D-model en de montagehandleiding. Hij stuurt zelf geen motoren aan. Zijn standaardontwerp gebruikt 6 mm MDF en 1/8 microstepping; de echte Box V3 gebruikt 4 mm MDF en de DRV8825-opstelling 1/32.
+De [losse simulator](Software/Simulator/index.html) een verouderde maar werkbare simulatie toont patronen, woorden, een 2D/3D-model en de montagehandleiding. Hij stuurt zelf geen motoren aan. Zijn standaardontwerp gebruikt 6 mm MDF en 1/8 microstepping; de echte uitwerking gebruikt 4 mm MDF en de DRV8825-opstelling 1/32.
 
 De [Pi-interface](Software/Pi-Interface/README.md) bevat een eigen bedieningspagina en de motorbesturing. Gebruik voor het bouwen de bestanden van [Box V3](Hardware/BoxV3/README.md) en het [bedieningspaneel](Hardware/Bedieningspaneel/README.md).
 
