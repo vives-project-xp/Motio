@@ -1,6 +1,6 @@
 <mxfile host="65bd71144e">
     <diagram id="dSauAv4WvunfRb5oBre2" name="Page-1">
-        <mxGraphModel dx="351" dy="212" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0">
+        <mxGraphModel dx="645" dy="530" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0">
             <root>
                 <mxCell id="0"/>
                 <mxCell id="1" parent="0"/>
@@ -520,6 +520,11 @@
                 <mxCell id="eT1ZzS6BxZtnCtLuJF9Z-8" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;" value="Voeding 12 V DC" vertex="1">
                     <mxGeometry height="40" width="120" x="580" y="1107.5" as="geometry"/>
                 </mxCell>
+                <UserObject label="&lt;img src=&quot;https://a.pololu-files.com/picture/0J5806.1200.jpg?c8b077547880443247671b2d4d534ef4&quot; alt=&quot;Pololu - DRV8825 Stepper Motor Driver Carrier, High Current (Header ...&quot;&gt;" link="&lt;img src=&quot;https://a.pololu-files.com/picture/0J5806.1200.jpg?c8b077547880443247671b2d4d534ef4&quot; alt=&quot;Pololu - DRV8825 Stepper Motor Driver Carrier, High Current (Header ...&quot;&gt;" id="ftN_TMp6mrh9UY7BA4Ea-1">
+                    <mxCell parent="1" style="text;whiteSpace=wrap;html=1;" vertex="1">
+                        <mxGeometry height="130" width="120" y="967.5" as="geometry"/>
+                    </mxCell>
+                </UserObject>
             </root>
         </mxGraphModel>
     </diagram>
