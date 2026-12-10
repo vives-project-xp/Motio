@@ -25,7 +25,7 @@ flowchart LR
 
 De uitleg hieronder is het volledige technische dossier.
 
-Box V3 vervangt de tandwielaandrijving van [V2](https://github.com/vives-project-xp/Motio/tree/archive/Research/concept/v2) door de aandrijving van Ward's simulator [SIMV7](../../Software/Simulator/README.md): drie stappenmotoren (SY42STH38-1684A) met de flens tegen de onderkant van het deksel. Motor A en B draaien elk een kruk van 65 mm met een arm (180 en 160 mm), motor C draait het plateau met het papier. De kast blijft de V2-kast van 4 mm MDF (twee compartimenten), maar kleiner: 343 × 304 mm in plaats van 358 × 408 mm en het [bedieningspaneel](../Bedieningspaneel/README.md) hangt er nog steeds aan.
+Box V3 vervangt de tandwielaandrijving van [V2](https://github.com/vives-project-xp/Motio/tree/archive/Hardware/BoxV2) door de aandrijving van Ward's simulator [SIMV7](../../Software/Simulator/README.md): drie stappenmotoren (SY42STH38-1684A) met de flens tegen de onderkant van het deksel. Motor A en B draaien elk een kruk van 65 mm met een arm (180 en 160 mm), motor C draait het plateau met het papier. De kast blijft de V2-kast van 4 mm MDF (twee compartimenten), maar kleiner: 343 × 304 mm in plaats van 358 × 408 mm en het [bedieningspaneel](../Bedieningspaneel/README.md) hangt er nog steeds aan.
 
 ## Indeling
 
@@ -33,6 +33,8 @@ Box V3 vervangt de tandwielaandrijving van [V2](https://github.com/vives-project
 - `fusion/CycloidDrawerV3/` – Fusion 360-script dat het volledige model opbouwt.
 
 De armen, krukken, bussen, penas en lagers zijn de PLA-onderdelen van SIMV7 en worden niet opnieuw gemaakt. Maten en montagevolgorde staan in [SIMV7/DESIGN.md](../../Software/Simulator/DESIGN.md), de STL-bestanden in `Software/Simulator/exports`.
+
+De volledige [mechanische onderdelenlijst](BOM.md) staat bij deze kast. De huidige elektronica gebruikt drie DRV8825-drivers; zie de [aansluitingen](../Schemas/README.md).
 
 ## Lasersnijbestanden genereren
 

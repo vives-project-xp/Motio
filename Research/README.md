@@ -1,30 +1,14 @@
-# Research
+# Onderzoek
 
-## Wat is dit?
-Het onderzoek dat we deden **voor** we onderdelen kozen of bouwden: hoe werkt een stappenmotor, welke driver, welk scherm, welke lagers, en de eerste prototypes.
+Hier staat de achtergrond bij de onderdelen van de huidige machine.
 
-## Waarom staat het hier?
-Dit is achtergrond, geen bouwinstructie. Je leest het om te begrijpen **waarom** we iets kozen. Wat je effectief bouwt staat in [Hardware](../Hardware/README.md) en [Software](../Software/README.md).
+| Onderwerp | Inhoud |
+| --- | --- |
+| [Stappenmotoren](Stappenmotoren/README.md) | Werking en gegevens van de SY42STH38-1684A |
+| [DRV8825](DRV8825/README.md) | De drie huidige motordrivers en hun aansluitingen |
+| [Datasheets](Datasheets/README.md) | Motor- en driverdocumentatie |
+| [Onderdeelkeuzes](Onderdeelkeuzes.md) | Onderzoek naar scherm en lagers |
 
-## Inhoud
-| Map | Onderwerp | Lees dit als je wilt weten... |
-|---|---|---|
-| [Stappenmotoren](Stappenmotoren/README.md) | Werking, gegevens en aansturing van de motoren | waarom we de SY42STH38-1684A kozen |
-| [gShield-v5b](gShield-v5b/README.md) | De driverkaart | hoe de driver werkt en wat hij kan |
-| [Datasheets](Datasheets/README.md) | De originele PDF's | exacte technische waarden |
-| [Onderdeelkeuzes](Onderdeelkeuzes.md) | Opties voor scherm en lagers (links) | welke schermen en lagers we overwogen en wat we kozen |
-| [BoxV1](BoxV1/README.md) | Het eerste prototype | hoe het idee begon |
-| [Fusion-tandwiel](Fusion-tandwiel/README.md) | Stappenplan voor tandwielen in Fusion 360 | hoe tandwielen getekend werden voor V1 en V2 |
+Voor het bouwen en aansluiten: [Hardware](../Hardware/README.md).
 
-## Hoe leidde het onderzoek tot het ontwerp?
-```mermaid
-flowchart LR
-    idee["Idee:<br/>cycloïde-tekenmachine"] --> v1["BoxV1<br/>handmatig"]
-    idee --> motor["Stappenmotoren<br/>+ gShield"]
-    idee --> scherm["Scherm"]
-    idee --> lagers["Lagers"]
-    v1 --> ontwerp["Hardware/BoxV3<br/>+ Software/Simulator"]
-    motor --> ontwerp
-    scherm --> paneel["Hardware/Bedieningspaneel"]
-    lagers --> ontwerp
-```
+Het onderzoek naar [Box V1](https://github.com/vives-project-xp/Motio/tree/archive/Research/BoxV1), [tandwielen](https://github.com/vives-project-xp/Motio/tree/archive/Research/Fusion-tandwiel) en [gShield](https://github.com/vives-project-xp/Motio/tree/archive/Research/gShield-v5b) staat op de archiefbranch.

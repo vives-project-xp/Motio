@@ -3,6 +3,8 @@
 ## Wat is dit?
 Onderzoek naar de motoren die de krukken en het plateau aandrijven.
 
+De machine gebruikt drie SY42STH38-1684A-motoren, elk met een [DRV8825-driver](../DRV8825/README.md). De actuele aansluitingen staan in de [GPIO-tabel](../../Hardware/Schemas/README.md).
+
 ## Inhoud
 | Bestand | Wat staat erin? |
 |---|---|

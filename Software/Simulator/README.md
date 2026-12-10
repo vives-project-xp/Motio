@@ -30,6 +30,8 @@ Open [index.html](index.html) in een recente browser. Er is geen installatie of 
 
 ## Bouwen
 
+Voor de gebouwde machine gebruik je de [4 mm MDF-bestanden van Box V3](../../Hardware/BoxV3/README.md) en het [bedieningspaneel](../../Hardware/Bedieningspaneel/README.md). De stappen hieronder beschrijven het standaardontwerp van de simulator met 6 mm MDF.
+
 1. Lees [bestellen en hergebruik](SOURCING.md): drie motoren, drie metalen Ø5-naafjes, vier kogellagers en standaard bouten/moeren/ringen blijven koopdelen.
 2. Print eerst de twee passingproeven en daarna de **15 PLA-onderdelen uit 14 STL-bestanden**. Aantallen en instellingen staan in [exports/PRINTING.md](exports/PRINTING.md).
 3. Lasersnij **9 MDF-onderdelen**: bovenplaat, bodem, vier wanden, twee ribben en plateau. Gebruik de losse SVG/DXF-bestanden of [het snijplan](exports/MOTIO-V7-laser-layout.svg), schaal 1:1 in mm. Het plan gebruikt 1220 × 762 mm van een plaat 1220 × 2440 mm. Geen kerfcompensatie ingebouwd.
@@ -49,13 +51,18 @@ Alleen de metalen naafjes houden de motoras vast. PLA-krukken worden daar met vi
 
 Dit is een gecontroleerd ontwerp en een werkende simulator, **geen reeds gebouwde en fysiek beproefde machine**. Controleer op de eerste bouw de lagerpassingen, naafslip, PLA-kruip, vlakheid van het MDF, werkelijke penkracht en motortemperatuur. Meet na 30 minuten bedrijf ook de PLA vlak bij de metalen naaf; **40 °C is hier een gekozen proefgrens**, geen materiaalgarantie. Bij overschrijding eerst stroom/inschakelduur verlagen en opnieuw testen. Houdkoppel alleen bewijst geen loopkoppel. De stijfheidsberekening schat alleen de armen; de volledige constructie moet nog worden gemeten.
 
-## Bestaande elektronica en scherm
+## Verschil met de echte machine
 
-De drie SY42STH38-1684A-motoren, Raspberry Pi 5, gShield V5 en het Raspberry Pi Touch Display 7" (v1.1, 2015) kunnen worden hergebruikt; toegestane bestelbronnen staan in [SOURCING.md](SOURCING.md). Standaard SIMV7 rekent met **1/8 microstepping = 1600 pulsen/omwenteling**, passend bij de gShield V5.
+| Onderdeel | Losse simulator | Huidige machine |
+| --- | --- | --- |
+| Kast | Standaardontwerp in 6 mm MDF | Box V3 in 4 mm MDF |
+| Microstepping | 1/8: 1.600 pulsen per omwenteling | DRV8825 op 1/32: 6.400 pulsen per omwenteling |
+| Motorvoeding in de configuratie | 24 V | 12 V |
+| Motorbesturing | Alleen een simulatie | Via de Pi-interface |
 
-De bestaande [Pi-interface](../../Pi-Interface/motio.py) bevat nog de SIMV5-bediening en 1/16-instelling en is **geen SIMV7-driver**. Deze versie verandert die eerdere interface niet. De fysieke referentie en juiste pulsinstelling moeten bij de hardware-integratie worden afgestemd; software-Home detecteert geen werkelijke aspositie.
+De DRV8825-versie van de [Pi-interface](../Pi-Interface/README.md) staat in dev2.py en bevat een eigen bedieningspagina. Die gebruikt 1/32 microstepping, maar de SLEEP-aansturing moet nog worden afgestemd op de drie aparte SLEEP-draden. Deze losse webpagina stuurt zelf geen motoren aan.
 
-Het bestaande [4 mm schermpaneel](../../../Hardware/Bedieningspaneel/README.md) kan als los paneel naast de machine staan. De SIMV7-kast heeft gewone dichte wanden; de eerdere ophanghaken en case-sleuven zijn niet overgenomen. Zo is er geen verkeerd passende 4 mm haak in een 6 mm wand. Het scherm is niet nodig voor de werking van de mechanica of de simulator.
+De actuele aansluitingen staan bij [Hardware/Schemas](../../Hardware/Schemas/README.md). Het [bedieningspaneel](../../Hardware/Bedieningspaneel/README.md) hoort bij de gebouwde 4 mm kast. Home is een virtuele referentie; het meet geen echte aspositie.
 
 ## Controles opnieuw uitvoeren
 

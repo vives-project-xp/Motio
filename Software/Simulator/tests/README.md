@@ -4,7 +4,7 @@
 Automatische controles voor de simulator en hulpscripts om de exportbestanden opnieuw te maken.
 
 ## Waarom?
-De simulator beweert dat het ontwerp veilig is (vrijloop, bereik, singulariteiten). Deze tests bewijzen dat na elke wijziging opnieuw. Draai ze dus altijd na een aanpassing in [js](../js/README.md).
+De tests controleren de berekeningen van het ontwerp, zoals vrijloop, bereik en singulariteiten. Ze vervangen geen fysieke test van de machine. Draai ze dus altijd na een aanpassing in [js](../js/README.md).
 
 ## Controles (Node.js)
 Vanuit de map `Software/Simulator`:
@@ -46,7 +46,7 @@ python tests/step-parts.py --compare-stl
 
 Dit maakt één `.step` per STL en `step-validation.json`. `--compare-stl` controleert ook afmetingen (maximaal 0,05 mm verschil) en volume (maximaal 1% verschil) ten opzichte van de bestaande 96-segment-STL's. Zonder die optie zijn STL-bestanden niet nodig. Voor alleen PEN2 voeg je `--pen2-only` toe; het controlerapport heet dan `step-pen2-validation.json`. De brongeometrie blijft in de simulator en de printmanifests; STEP bevat geen oorspronkelijke Fusion-schetsgeschiedenis. Zie [FUSION.md](../exports/FUSION.md).
 
-`step-parts.py` gebruikt een actieve Python-omgeving, of pakketten in `tmp/cad-tools` onder de repositoryhoofdmap. Met `MOTIO_CAD_MODULES` kun je een andere pakketmap kiezen.
+Gebruik een Python-omgeving met de pakketten uit `requirements-cad.txt`. Met `MOTIO_CAD_MODULES` kun je ook een eigen pakketmap kiezen.
 
 ```mermaid
 flowchart LR
@@ -56,4 +56,4 @@ flowchart LR
 ```
 
 ## Let op
-`print-parts.py` zoekt zijn Python-pakketten (numpy, trimesh) in `tmp/simv7-tools` in de hoofdmap, of in de map uit de omgevingsvariabele `MOTIO_PYTHON_MODULES`. Die `tmp/`-map staat niet in git. Gebruik anders een virtuele omgeving, zie de [simulator-README](../README.md#controles-opnieuw-uitvoeren).
+Installeer voor de STL-export de pakketten uit `requirements-print.txt` in een virtuele omgeving; zie de [simulator-README](../README.md#controles-opnieuw-uitvoeren). Met `MOTIO_PYTHON_MODULES` kun je een eigen pakketmap kiezen. Benodigde Python-pakketten worden niet meegeleverd in de repository of het archief.
