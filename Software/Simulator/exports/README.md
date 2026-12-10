@@ -1,5 +1,7 @@
 # exports
 
+Deze bestanden horen bij het ontwerp en de losse simulator. Ze hoeven niet mee naar de Pi: de gebruikte bediening en simulatie zitten al in [dev2.py](../../Pi-Interface/README.md).
+
 ## Wat is dit?
 Alles wat de simulator **uitvoert** voor de echte wereld: 3D-printbestanden, lasersnijbestanden, de onderdelenlijst, tekeningen en controlerapporten.
 

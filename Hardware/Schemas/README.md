@@ -15,7 +15,7 @@ GPIO-nummers zijn BCM-nummers. Het getal bij **pin** is de fysieke positie op de
 
 ENABLE is gezamenlijk: laag schakelt de drivers in. De drie SLEEP-draden zijn apart aangesloten.
 
-**Nog afstemmen:** `dev2.py` gebruikt momenteel één gezamenlijke SLEEP op GPIO17. De code bedient GPIO24 en GPIO25 nog niet. Zie de [Pi-interface](../../Software/Pi-Interface/README.md).
+De huidige `dev2.py` gebruikt `SLEEP = [17, 24, 25]`. De drie aparte GPIO-pinnen worden door de hoofdcode en de ingebouwde drivertest samen in- en uitgeschakeld. Zie de [Pi-interface](../../Software/Pi-Interface/README.md).
 
 ## Overige aansluitingen
 

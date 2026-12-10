@@ -1,48 +1,40 @@
 # Motio op de Raspberry Pi 5
 
-Deze gids hoort bij de DRV8825-versie **Software/Pi-Interface/dev2.py**.
+## 1. Alleen dev2.py kopiëren
 
-## 1. Eerst afstemmen: SLEEP
+Jullie gebruiken **Software/Pi-Interface/dev2.py**. Kopieer alleen dat bestand naar een map op de Pi, bijvoorbeeld `/home/motio`. De bediening, simulatie, motorbesturing en drivertest zitten er allemaal in.
 
-De machine gebruikt drie aparte SLEEP-draden: GPIO17 voor A, GPIO24 voor B en GPIO25 voor C. De huidige dev2.py gebruikt nog één gezamenlijke SLEEP op GPIO17. **Die code moet eerst op de bedrading worden afgestemd voordat je de echte motoren met deze versie gebruikt.** Tot dan kun je de bediening met `--demo` bekijken.
+De bestanden dev.py, motio.py, de losse simulator en de CAD-scripts hoeven niet mee. De namen motio_touch.py en motio_drivertest.py in enkele comments zijn geen extra vereiste bestanden.
 
-De volledige [GPIO-tabel](../Hardware/Schemas/README.md) is het overzicht voor de bedrading. De [Pi-interface-README](../Software/Pi-Interface/README.md) beschrijft de bestanden en versies.
-
-## 2. Wat heb je nodig?
-
-- Raspberry Pi 5 met Raspberry Pi OS, bureaublad en scherm.
-- Python 3, gpiozero, pinctrl en Chromium.
-- Drie DRV8825-drivers met 12 V motorvoeding en een gedeelde massa met de Pi.
-- De drivers ingesteld op 1/32 microstepping: 6.400 pulsen per omwenteling voor de gebruikte motoren.
-- Hardware-PWM voor de drie STEP-pinnen.
-
-Ontbreekt gpiozero, dan kun je het op de Pi installeren met:
+Op de Pi zijn Python 3, gpiozero, pinctrl, Chromium en tkinter nodig. Als gpiozero of tkinter ontbreekt:
 
 ```bash
-sudo apt install python3-gpiozero
+sudo apt install python3-gpiozero python3-tk
 ```
 
-## 3. De bediening zonder motoren bekijken
+## 2. Starten
 
-Open een terminal in `Software/Pi-Interface` en start:
+Open een terminal in de map met dev2.py:
+
+```bash
+python3 dev2.py
+```
+
+De browser opent de bediening op `http://localhost:8080/`. Voor een demo zonder GPIO:
 
 ```bash
 python3 dev2.py --demo
 ```
 
-Op Windows gebruik je `python dev2.py --demo`. De webserver toont de bediening op `http://localhost:8080/` en probeert zelf de browser te openen.
+Op Windows gebruik je `python` in plaats van `python3`.
 
-## 4. Bedrading
+## 3. Bedrading en PWM
 
-Motor A en B bewegen de penarmen; motor C draait het papier. STEP en DIR zijn per motor apart. ENABLE is gezamenlijk op GPIO22. SLEEP is per driver apart aangesloten.
+De drie DRV8825-drivers staan op **1/32 microstepping**: 6.400 pulsen per omwenteling. De motorvoeding is 12 V. De huidige dev2.py gebruikt de drie SLEEP-pinnen **GPIO17, GPIO24 en GPIO25** en schakelt ze samen in en uit. De oude SLEEP-waarschuwing is dus opgelost.
 
-Gebruik de [aansluittabel](../Hardware/Schemas/README.md#gpio-tabel) voor alle fysieke pinnen, 3,3 V, massa en motorvoeding. De SLEEP-code moet met die tabel overeenkomen.
+Gebruik de [GPIO-tabel](../Hardware/Schemas/README.md#gpio-tabel) voor alle fysieke pinnen en aansluitingen.
 
-## 5. Hardware-PWM controleren
-
-Dev2.py gebruikt PWM-kanalen 0, 1 en 2 voor GPIO12, GPIO13 en GPIO18. De code zoekt op de Pi 5 naar de RP1-PWM-controller met minstens drie kanalen. Die controller moet beschikbaar en beschrijfbaar zijn voor de gebruiker die het programma start.
-
-Controleer op de Pi:
+Voor de STEP-pinnen GPIO12, GPIO13 en GPIO18 gebruikt het programma PWM-kanalen 0, 1 en 2 van de RP1-controller. Controleer op de Pi:
 
 ```bash
 pinctrl funcs 12
@@ -51,52 +43,80 @@ pinctrl funcs 18
 ls /sys/class/pwm/
 ```
 
-Deze opdrachten tonen de pinfuncties en beschikbare PWM-controllers; ze schakelen PWM niet in. De Pi-configuratie moet voor alle drie de STEP-pinnen kloppen. Een configuratie voor alleen GPIO12 en GPIO13 is niet voldoende voor motor C.
+Deze opdrachten tonen de beschikbare functies; ze schakelen PWM niet in. De Pi-configuratie moet voor alle drie de pinnen kloppen en de PWM-controller moet beschrijfbaar zijn. Dev2.py valt niet automatisch terug op softwarepulsen. `--software` is alleen voor langzame diagnose, tot 200 Hz.
 
-Dev2.py valt bij een PWM-probleem niet automatisch terug op softwarepulsen. De optie `--software` is alleen bedoeld voor langzame diagnose, tot 200 Hz.
+## 4. Bedienen
 
-## 6. Starten met echte motoren
+1. Zet de machine terwijl ze UIT staat met de hand in de getoonde beginstand: pen in het midden en papiermarkering op 0°.
+2. Druk op **AAN** en bevestig die beginstand.
+3. Kies **Patronen**, **Woord** of **Zelf maken** en druk op **START**.
+4. Gebruik **PAUZE** om te onderbreken. **HOME** brengt de machine naar de vaste beginstand; **STOP** stopt de beweging.
 
-Gebruik dit pas nadat de SLEEP-aansturing en PWM-configuratie overeenkomen met de bedrading. Start vanuit de map met dev2.py:
+Het tabblad **Machine** toont de motorstanden en een testpatroon. De browser plant HOME en het patroon vooraf als een tabel met motorhoeken. De Pi speelt die beweging met zijn eigen klok af; het scherm volgt de voortgang. De code meet geen echte aspositie.
+
+Het standaardtempo is **1,5** en kan met − en + worden aangepast. De planning houdt rekening met de ingestelde motorgrenzen: A 8 tpm, B 10 tpm en C 10 tpm.
+
+## 5. Het ingebouwde drivertestprogramma
+
+Zet MOTIO UIT en kies **Afsluiten → code 9999**. Het programma geeft de GPIO-pinnen tijdelijk vrij, opent het ingebouwde testvenster en neemt de motoren na het sluiten weer over.
+
+Rechtstreeks starten kan ook. Sluit dan eerst de gewone bediening, zodat één programma de pinnen gebruikt:
 
 ```bash
-python3 dev2.py
+python3 dev2.py --drivertest
 ```
 
-Open zo nodig zelf `http://localhost:8080/`. Bevestig de fysieke beginstand volgens de bediening voordat je tekent. Home meet geen echte aspositie: er is geen automatische positiemeting.
+Zonder GPIO bekijken:
 
-Na het afstemmen van de SLEEP-aansturing kun je een losse motor testen. Koppel daarvoor eerst de mechanica los:
+```bash
+python3 dev2.py --drivertest --sim
+```
+
+Dit is het actuele testprogramma. Het oudere bestand in Software/TestCode is niet nodig op de Pi.
+
+## 6. Losse motortest en diagnose
+
+Koppel voor een losse omwentelingstest eerst de mechanica los:
 
 ```bash
 python3 dev2.py --test A --mechanica-los
 ```
 
-Vervang A door B of C voor een andere motor. De test geeft 6.400 pulsen; controleer de werkelijke omwenteling visueel. De gedeelde ENABLE kan ook de andere motoren bekrachtigen.
+Vervang A door B of C. Het programma geeft 6.400 pulsen; controleer de werkelijke omwenteling visueel. De gedeelde ENABLE kan ook de andere motoren bekrachtigen.
 
-## 7. Opties en afsluiten
+Voor bedrading en PWM bestaat ook:
+
+```bash
+python3 dev2.py --diagnose
+```
+
+**Deze diagnose beweegt de motoren:** achtereenvolgens een kwart toer, met een vraag na elke motor. Zorg vooraf dat die beweging vrij kan gebeuren.
+
+## 7. Opties en lokale bestanden
 
 | Optie | Gebruik |
 | --- | --- |
-| `--demo` | Bediening bekijken zonder GPIO |
+| `--demo` | Gewone bediening zonder GPIO |
 | `--geen-browser` | De browser zelf openen |
 | `--poort 8081` | Een andere serverpoort gebruiken |
 | `--software` | Langzame GPIO-diagnose tot 200 Hz |
 | `--blad` | Een kalibratieblad als SVG maken |
-| `--snelheid 2` | Dubbele tekensnelheid vragen |
+| `--snelheid 2` | Een ander tempo vragen; standaard is 1,5 |
+| `--drivertest` | Alleen het ingebouwde testvenster openen |
+| `--diagnose` | Pinnen tonen en elke motor een kwart toer laten draaien |
 
-Afsluiten kan met **Ctrl+C** of met **EXIT** in de bediening en code **1234**. Een hogere gevraagde snelheid blijft begrensd door de motorinstellingen in de code.
+Bij de gewone bediening wordt naast dev2.py automatisch **motio_log.txt** aangemaakt. Bekijk de laatste meldingen met `tail -n 50 motio_log.txt`.
 
-Bij automatisch opstarten moet het startcommando naar de juiste versie wijzen, bijvoorbeeld `python3 /home/motio/dev2.py` als je het bestand daar hebt gezet. Controleer het bestaande autostartbestand met `nano ~/.config/autostart/motio.desktop`. Laat het niet naar een oudere motio.py wijzen als je dev2.py wilt gebruiken.
+Een bestaande **motio_kalibratie.json** bewaart ingestelde maten. Laat dat bestand staan als je dev2.py vervangt; zonder dit bestand worden standaardmaten gebruikt. Met `--blad` kun je **motio_kalibratieblad.svg** maken. Er hoeven geen andere bronbestanden mee naar de Pi.
 
-## 8. Problemen oplossen
+## 8. Afsluiten en automatisch starten
 
-| Probleem | Controleer |
-| --- | --- |
-| B of C wordt niet wakker | De aparte SLEEP-draden en de nog af te stemmen code |
-| Hardware-PWM werkt niet | Alle drie de STEP-pinnen, de RP1-PWM-controller en schrijfrechten |
-| Geen motorbeweging | Voeding, gedeelde massa, ENABLE, SLEEP en microstepping |
-| Verkeerde draairichting | De instelling OMKEREN per motor |
-| Poort 8080 bezet | Sluit een eerdere instantie of gebruik `--poort 8081` |
-| Geen browservenster | Open de getoonde URL zelf |
+Afsluiten kan met **Ctrl+C** of **Afsluiten → code 1234**. Het losse drivertestvenster sluit je met zijn eigen knop Afsluiten of Esc.
 
-De oudere bestanden dev.py en motio.py hebben andere instellingen. Gebruik hun opstartopties niet als handleiding voor de huidige DRV8825-versie.
+Als de Pi automatisch opstart, moet het bestaande startcommando naar dev2.py wijzen, bijvoorbeeld `python3 /home/motio/dev2.py`. Controleer dit zo nodig met:
+
+```bash
+nano ~/.config/autostart/motio.desktop
+```
+
+Start geen oudere motio.py of dev.py naast de huidige bediening. De volledige uitleg van de bestanden staat in de [Pi-interface-README](../Software/Pi-Interface/README.md).

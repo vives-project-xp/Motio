@@ -1,7 +1,7 @@
 # Oud Pi-testprogramma
 
-[testcode_rpi5.py](testcode_rpi5.py) toont een venster met knoppen voor snelheid, richting, starten en stoppen. Het probeert hardware-PWM en kan terugvallen op softwarepulsen.
+[testcode_rpi5.py](testcode_rpi5.py) is een eerder vensterprogramma voor snelheid, richting, starten en stoppen. Het probeert hardware-PWM en kan terugvallen op softwarepulsen.
 
-Dit programma gebruikt dezelfde STEP-, DIR- en ENABLE-pinnen, maar **stuurt geen SLEEP-pinnen aan**. Het is daarom geen compleet testprogramma voor de huidige DRV8825-bedrading.
+Het gebruikt dezelfde STEP-, DIR- en ENABLE-pinnen, maar stuurt geen SLEEP-pinnen aan. Het is een zelfstandig ouder hulpmiddel en wordt niet door dev2.py gebruikt.
 
-Gebruik voor de nieuwe opstelling de instructies bij [Pi-Interface](../../Pi-Interface/README.md) en de [opstartgids](../../../Documentation/Pi-opstarten.md). De aansluitingen staan in de [GPIO-tabel](../../../Hardware/Schemas/README.md).
+Voor jullie huidige werkwijze hoef je dit bestand niet te kopiëren. Het nieuwe testprogramma zit in **dev2.py**: zie [Pi-interface](../../Pi-Interface/README.md) en [opstartgids](../../../Documentation/Pi-opstarten.md).

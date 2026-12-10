@@ -1,5 +1,7 @@
 # tests
 
+Deze bestanden horen bij het ontwerp en de losse simulator. Ze hoeven niet mee naar de Pi: de gebruikte bediening en simulatie zitten al in [dev2.py](../../Pi-Interface/README.md).
+
 ## Wat is dit?
 Automatische controles voor de simulator en hulpscripts om de exportbestanden opnieuw te maken.
 

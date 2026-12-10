@@ -29,7 +29,7 @@ flowchart LR
 | Je wilt… | Open dit |
 | --- | --- |
 | De bedrading bekijken | [Aansluitingen en GPIO-tabel](Hardware/Schemas/README.md) |
-| De Pi-software gebruiken | [Pi-interface](Software/Pi-Interface/README.md) en [opstartgids](Documentation/Pi-opstarten.md) |
+| Alleen dev2.py op de Pi zetten en starten | [Pi-interface](Software/Pi-Interface/README.md) en [opstartgids](Documentation/Pi-opstarten.md) |
 | Zonder motoren een patroon bekijken | [Simulator](Software/Simulator/README.md) |
 | De kast of het paneel aanpassen | [Hardware](Hardware/README.md) |
 | Onderdelen opzoeken | [Mechanische onderdelenlijst](Hardware/BoxV3/BOM.md) en [datasheets](Research/Datasheets/README.md) |
@@ -39,13 +39,15 @@ flowchart LR
 
 Volgens het [laatste scrumverslag van 10 december 2026](Documentation/Scrum/Scrummeeting_12-10.md) zijn de kast gebouwd en de gaatjesprint voor de nieuwe drivers gesoldeerd. Eén driver werkt soepel; de twee overige drivers en de volledige machine moeten nog worden getest.
 
-De DRV8825-versie van de Pi-interface is `dev2.py`. **De SLEEP-aansturing in die code moet nog worden afgestemd op de drie aparte SLEEP-draden.** Zie [Pi-interface](Software/Pi-Interface/README.md).
+De huidige Pi-software is **dev2.py**. De drie SLEEP-pinnen GPIO17/24/25 zijn nu opgenomen in de code. Voor gebruik op de Pi kopiëren jullie alleen dit bestand; de bedieningspagina, simulatie en drivertest zitten erin. Zie [Pi-interface](Software/Pi-Interface/README.md).
 
 ## Software en ontwerp
 
-De [losse simulator](Software/Simulator/index.html) een verouderde maar werkbare simulatie toont patronen, woorden, een 2D/3D-model en de montagehandleiding. Hij stuurt zelf geen motoren aan. Zijn standaardontwerp gebruikt 6 mm MDF en 1/8 microstepping; de echte uitwerking gebruikt 4 mm MDF en de DRV8825-opstelling 1/32.
+De [losse simulator](Software/Simulator/index.html) is een oudere, werkbare ontwerpsimulatie met patronen, een 2D/3D-model en montagehandleiding. Hij hoeft niet mee naar de Pi. Zijn standaardontwerp gebruikt 6 mm MDF en 1/8 microstepping; de echte machine gebruikt 4 mm MDF en DRV8825 op 1/32.
 
-De [Pi-interface](Software/Pi-Interface/README.md) bevat een eigen bedieningspagina en de motorbesturing. Gebruik voor het bouwen de bestanden van [Box V3](Hardware/BoxV3/README.md) en het [bedieningspaneel](Hardware/Bedieningspaneel/README.md).
+In **dev2.py** plant de browser HOME en het patroon vooraf. De Pi speelt de motorstanden met zijn eigen klok af; het scherm volgt de voortgang. De drivertest open je via **Afsluiten → code 9999**.
+
+Gebruik voor het bouwen de bestanden van [Box V3](Hardware/BoxV3/README.md) en het [bedieningspaneel](Hardware/Bedieningspaneel/README.md). De ontwerp- en CAD-code blijft daarvoor nuttig, maar is niet nodig om dev2.py te starten.
 
 ## Projectstructuur
 

@@ -60,7 +60,9 @@ Dit is een gecontroleerd ontwerp en een werkende simulator, **geen reeds gebouwd
 | Motorvoeding in de configuratie | 24 V | 12 V |
 | Motorbesturing | Alleen een simulatie | Via de Pi-interface |
 
-De DRV8825-versie van de [Pi-interface](../Pi-Interface/README.md) staat in dev2.py en bevat een eigen bedieningspagina. Die gebruikt 1/32 microstepping, maar de SLEEP-aansturing moet nog worden afgestemd op de drie aparte SLEEP-draden. Deze losse webpagina stuurt zelf geen motoren aan.
+De DRV8825-versie van de [Pi-interface](../Pi-Interface/README.md) staat in dev2.py en bevat een eigen bedieningspagina. Die gebruikt 1/32 microstepping en stuurt de drie SLEEP-pinnen GPIO17/24/25 aan. Jullie kopiëren alleen dev2.py naar de Pi: de bedieningspagina, simulatie en drivertest zijn daarin ingebouwd. Deze losse ontwerpsimulator hoeft niet mee en stuurt zelf geen motoren aan.
+
+De huidige dev2.py plant de beweging vooraf en laat de Pi die met een eigen klok afspelen. Wijzigingen in deze losse simulatormap veranderen die ingebouwde versie niet automatisch.
 
 De actuele aansluitingen staan bij [Hardware/Schemas](../../Hardware/Schemas/README.md). Het [bedieningspaneel](../../Hardware/Bedieningspaneel/README.md) hoort bij de gebouwde 4 mm kast. Home is een virtuele referentie; het meet geen echte aspositie.
 
