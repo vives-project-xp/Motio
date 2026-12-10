@@ -11,7 +11,7 @@ import scherm
 from steunplaat import maakSteunplaat
 from zijkant import maakZijkant
 
-CONCEPT_MAP = Path(__file__).resolve().parents[2] / "Research" / "concept" / "v3"
+CONCEPT_MAP = Path(__file__).resolve().parents[1] / "BoxV3"
 CASE_MAP = CONCEPT_MAP / "fusion" / "CycloidDrawerV3" / "cycloid" / "box_design"
 LASER_MAP = CONCEPT_MAP / "lasersnij" / "generator" / "box_design"
 

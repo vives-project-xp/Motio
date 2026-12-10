@@ -7,7 +7,7 @@ from pathlib import Path
 import json, math, os, sys
 
 root = Path(__file__).resolve().parents[1]
-local = root.parents[2] / 'tmp' / 'simv7-tools'
+local = root.parents[2] / 'Development' / 'python-packages' / 'simv7-tools'
 deps = os.environ.get('MOTIO_PYTHON_MODULES', str(local))
 if Path(deps).is_dir():
     sys.path.insert(0, deps)

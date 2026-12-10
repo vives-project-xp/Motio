@@ -1,3 +1,8 @@
 # Python
 __pycache__/
 *.pyc
+.venv/
+
+# Lokale werkbestanden; historische exemplaren staan onder Development/
+/tmp/
+/output/

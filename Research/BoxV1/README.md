@@ -8,6 +8,7 @@
 |---|---|
 | `Concept-drawer.pdf` | Het oorspronkelijke concept |
 | `assets/` | Foto's van het prototype |
+| [geschiedenis/UitlegBoxV1.md](geschiedenis/UitlegBoxV1.md) | De oorspronkelijke, afzonderlijk bewaarde concepttekst |
 
 <img src="assets/boxV11.jpg" height="auto" width="280">
 
