@@ -50,4 +50,16 @@ Deze bestanden zijn geen extra programma's. Bewaar een bestaande kalibratie bij 
 
 [dev.py](dev.py) en [motio.py](motio.py) zijn oudere zelfstandige versies met 1/16 microstepping. Dev2.py importeert of start ze niet. Ze hoeven niet naar de Pi.
 
-De GPIO- en microstepinstellingen staan ook in het ingebouwde drivertestblok. Die komen momenteel overeen met de hoofdcode; houd beide blokken gelijk als je die instellingen later wijzigt.
+Tekenen en de ingebouwde drivertest gebruiken dezelfde `As`-regeling, PWM-code en GPIO- en microstepinstellingen bovenaan dev2.py. Alleen de handmatige testgrenzen zijn apart instelbaar. De drivertest bevat geen tweede motorimplementatie.
+
+Lage snelheden worden continu uitgevoerd: de vroegere omschakeling tussen stilstand en minimaal 15 stappen/s is verwijderd. De versnelling volgt de werkelijk verstreken tijd en een richtingswissel remt eerst af tot nul. PWM gebruikt een vaste STEP-puls van 10 µs en schrijft alleen een gewijzigde periode.
+
+De snelheidsschuif in de drivertest begint bij **0,01 rpm**. Met **0,05 rpm** test je ongeveer 5,3 microstappen/s, vergelijkbaar met een langzaam bewegende as tijdens tekenen. De getoonde positie blijft een schatting; er is geen encoderfeedback.
+
+Regressiecontroles zonder GPIO:
+
+```bash
+python -B -m unittest discover -s Software/Pi-Interface/tests -v
+```
+
+Voer dit uit vanaf de projectmap. Alleen dev2.py hoeft mee naar de Pi; de tests zijn daar niet nodig.

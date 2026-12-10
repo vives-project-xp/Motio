@@ -108,7 +108,8 @@ def stappen_per_rad(naam):
 
 REGEL_HZ = 100        # zo vaak per seconde wordt de snelheid bijgesteld
 KP = 6.0              # hoe hard een achterstand wordt bijgewerkt (1/s)
-MIN_FREQ = 15         # trager dan dit: pulsen uit (stappen/s)
+PWM_PULS_NS = 10_000  # vaste STEP-puls van 10 µs; alleen de tussenafstand verandert
+POSITIE_RUIS = 0.5    # geschatte fracties van een microstap niet voortdurend corrigeren
 MAX_FREQ = 4000       # nooit sneller dan dit (stappen/s)
 MAX_SOFTWARE_FREQ = 200  # alleen expliciete diagnosemodus; geen automatische terugval
 DOEL_MARGE = 0.8      # reserve voor de positiecorrectie van de Pi
@@ -204,17 +205,17 @@ class HardwareStappen:
         with open(f"{self.pad}/period") as f:
             self.periode_ns = int(f.read())
 
-        # Een vers geëxporteerd kanaal heeft periode 0: zet eerst 100 Hz
-        if self.periode_ns <= 0:
-            self.periode_ns = 10_000_000
-            self._schrijf(f"{self.pad}/period", self.periode_ns)
-            self._schrijf(f"{self.pad}/duty_cycle", self.periode_ns // 2)
+        # Ook na een vorige sessie veilig beginnen: eerst duty=0, dan de periode.
+        # Een vaste korte STEP-puls vermijdt twee sysfs-writes per snelheidswijziging.
+        self._schrijf(f"{self.pad}/duty_cycle", 0)
+        self.periode_ns = 10_000_000
+        self._schrijf(f"{self.pad}/period", self.periode_ns)
+        self._schrijf(f"{self.pad}/duty_cycle", PWM_PULS_NS)
 
         self.aan = False
         self.freq = 1e9 / self.periode_ns
         self.teller = 0.0
         self.sinds = time.monotonic()
-        self.gezet = 0.0                # wanneer de frequentie het laatst veranderd werd
 
     def _schrijf(self, pad, waarde):
         with open(pad, "w") as f:
@@ -235,26 +236,14 @@ class HardwareStappen:
 
     def zet_snelheid(self, stappen_per_s):
         controleer_frequentie(stappen_per_s, MAX_FREQ)
-        nu = time.monotonic()
-        # Laat de lopende stappuls eerst afmaken: bij lage snelheid duurt één puls langer dan
-        # een regelstap, en elke nieuwe periode laat de PWM opnieuw tellen (= puls kwijt).
-        # Kleine wijzigingen wachten dus tot de huidige periode om is; grote gaan meteen.
-        if (self.aan and nu - self.gezet < min(0.1, self.periode_ns / 1e9)
-                and abs(stappen_per_s - self.freq) < 0.25 * self.freq):
-            return
-        self.gezet = nu
-        self._tel()
         nieuw = int(round(1e9 / stappen_per_s))
-        duty = nieuw // 2
-
-        # duty mag nooit groter zijn dan de periode
-        if nieuw >= self.periode_ns:
-            self._schrijf(f"{self.pad}/period", nieuw)
-            self._schrijf(f"{self.pad}/duty_cycle", duty)
-        else:
-            self._schrijf(f"{self.pad}/duty_cycle", duty)
-            self._schrijf(f"{self.pad}/period", nieuw)
-
+        if nieuw == self.periode_ns:
+            return
+        # RP1 kan RANGE tijdens het draaien bijwerken. Niet stoppen/herstarten en
+        # niet op grond van een geschatte pulsperiode snelheidsupdates uitstellen.
+        # Bron: Raspberry Pi Linux, drivers/pwm/pwm-rp1.c (rp1_pwm_apply).
+        self._schrijf(f"{self.pad}/period", nieuw)
+        self._tel()  # tijd van de write nog tegen de vorige frequentie tellen
         self.periode_ns = nieuw
         self.freq = 1e9 / nieuw
 
@@ -311,17 +300,19 @@ class SoftwareStappen:
         self.half = 0.5 / stappen_per_s
 
     def _puls(self, half):
+        begin = time.monotonic()
         self.pin.on()
         self.geteld += 1
-        # Niet door stop() afbreken: elke hoge en lage fase duurt minstens half.
-        time.sleep(half)
+        # Ook bij 0,1 Hz blijft alleen STEP kort hoog. De lange lage fase mag
+        # stop() wel afbreken, zodat join() niet op een halve pulsperiode wacht.
+        time.sleep(PWM_PULS_NS / 1e9)
         self.pin.off()
-        time.sleep(half)
+        self.wek.wait(max(0.0, 2 * half - (time.monotonic() - begin)))
 
     def _lus(self):
         try:
             while self.aan:
-                # Dezelfde halve periode voor beide flanken, ook bij snelheidswissels.
+                # Dezelfde periode voor deze hele puls, ook bij snelheidswissels.
                 self._puls(self.half)
         except Exception as fout:
             self.fout = fout
@@ -497,6 +488,7 @@ class As:
         self.doel = 0.0             # gewenste stand in stappen (bij ontvangst)
         self.doel_snelheid = 0.0    # stappen/s volgens de simulator
         self.freq = 0.0             # huidige snelheid met teken
+        self.regel_tijd = None      # echte verstreken tijd voor de versnellingsgrens
         self.corrigeert = False     # bij stilstand: zijn we een fout aan het wegwerken?
         self.spoor = deque()        # (tijd, stand in stappen) zoals het scherm ze doorgaf
 
@@ -506,6 +498,7 @@ class As:
         self.positie = hoek * self.spr
         self.doel = self.positie
         self.doel_snelheid = 0.0
+        self.regel_tijd = None
         self.spoor.clear()
         self.spoor.append((time.monotonic(), self.positie))
 
@@ -556,7 +549,29 @@ class As:
         self.richting = richting
         time.sleep(0.0005)   # DIR moet even stabiel zijn voor de volgende puls
 
-    def regel(self, nu, doel=None, snelheid=0.0):
+    def stuur_snelheid(self, gevraagd, nu):
+        """Gedeelde snelheidsopbouw, DIR-wissel en PWM voor tekenen én drivertest."""
+        dt = (1 / REGEL_HZ if self.regel_tijd is None else
+              max(0.0, min(0.05, nu - self.regel_tijd)))
+        self.regel_tijd = nu
+        limiet = min(self.vmax, frequentie_limiet())
+        f = max(-limiet, min(limiet, gevraagd))
+        # Eerst tot nul afremmen; nooit met lopende pulsen de richting omgooien.
+        if self.freq * f < 0:
+            f = 0.0
+        if self.amax > 0:
+            stap = self.amax * dt
+            f = max(self.freq - stap, min(self.freq + stap, f))
+        if f == 0.0:
+            self.stappen.stop()
+            self.freq = 0.0
+            return
+        self.zet_richting(1 if f > 0 else -1)
+        self.stappen.zet_snelheid(abs(f))
+        self.stappen.start()
+        self.freq = math.copysign(getattr(self.stappen, "freq", abs(f)), f)
+
+    def regel(self, nu, doel=None, snelheid=0.0, precies=False):
         """Een regelstap: snelheid = voorwaarts + correctie op de achterstand.
 
         Zonder doel volgt de motor de berichten van het scherm (met buffer); tijdens een
@@ -570,48 +585,37 @@ class As:
         self.doel = doel
         fout = doel - self.positie
 
-        # Stilstaand doel: kleine fouten (geschatte PWM-stappen zijn nooit exact)
-        # niet bijregelen. Pas boven RUST_BAND corrigeren, dan tot binnen 1 stap.
-        # Zo tikt of zoemt de motor niet heen en weer nadat hij gestopt is.
-        if abs(self.doel_snelheid) < 1.0:
-            if abs(fout) > RUST_BAND:
+        # Alleen een werkelijk stilstaand doel gebruikt de rustband. Ook een
+        # beweging van bv. 0,5 stap/s blijft bewegen.
+        stil = abs(self.doel_snelheid) < 1e-12
+        if stil:
+            if abs(fout) > (POSITIE_RUIS if precies else RUST_BAND):
                 self.corrigeert = True
-            elif abs(fout) <= 1:
+            elif abs(fout) <= POSITIE_RUIS:
                 self.corrigeert = False
-            if not self.corrigeert:
-                self.stappen.stop()
-                self.freq = 0.0
-                return fout / self.spr
         else:
             self.corrigeert = False
 
-        f = self.doel_snelheid + KP * fout
-
-        # Zacht regelen, zoals het testprogramma: nooit sneller dan deze motor aankan,
-        # en per regelstap verandert de snelheid hoogstens met zijn versnelling.
-        # Zo krijgen de motoren geen schokjes als het scherm even ongelijk rekent.
-        limiet = min(self.vmax, frequentie_limiet())
-        f = max(-limiet, min(limiet, f))
-        stap = self.amax / REGEL_HZ
-        f = max(self.freq - stap, min(self.freq + stap, f))
-        if abs(f) < MIN_FREQ:
-            f = math.copysign(MIN_FREQ, f or fout) if abs(fout) > 1 else 0.0
-
-        if f == 0.0:
-            self.stappen.stop()
+        if stil and not self.corrigeert:
+            f = 0.0
         else:
-            self.zet_richting(1 if f > 0 else -1)
-            if abs(abs(f) - abs(self.freq)) > 0.005 * abs(f) or not self.stappen.aan:
-                self.stappen.zet_snelheid(abs(f))
-            self.stappen.start()
-        # de echte PWM-frequentie (een kleine wijziging kan nog even wachten, zie zet_snelheid)
-        self.freq = math.copysign(getattr(self.stappen, "freq", abs(f)), f) if f else 0.0
+            # Geen encoderfeedback: alleen de planningsachterstand corrigeren.
+            # Ruis binnen een halve microstap geeft geen snelheidswissels.
+            correctie = fout if stil else math.copysign(max(0.0, abs(fout) - POSITIE_RUIS), fout)
+            if not stil:
+                # De geschatte positie mag een geplande beweging niet omkeren of
+                # bijna stilleggen. Maximaal 20% fasecorrectie tijdens beweging.
+                marge = (1 - DOEL_MARGE) * abs(self.doel_snelheid) / KP
+                correctie = max(-marge, min(marge, correctie))
+            f = self.doel_snelheid + KP * correctie
+        self.stuur_snelheid(f, nu)
         return fout / self.spr
 
     def stop(self):
         self.stappen.stop()
         self.verplaatsing_bijwerken()
         self.freq = 0.0
+        self.regel_tijd = None
         self.doel = self.positie
         self.doel_snelheid = 0.0
         self.corrigeert = False
@@ -623,6 +627,60 @@ class As:
             self.stappen.sluit()
         finally:
             self.dir.close()
+
+
+# ============================================================
+# MOTORTEST: handmatige referentiebaan voor de gedeelde motorregeling
+# ============================================================
+
+
+def test_beweging(as_, richting, totaal, continu, rpm, acceleratie, hard, zacht, slot):
+    """Handmatige referentiebaan door dezelfde As.regel als een tekening.
+
+    rpm en acceleratie zijn functies: schuiven blijven tijdens de beweging werken.
+    """
+    per_toer = as_.spr * 2 * math.pi
+    meting = volgende = time.monotonic()
+    v = 0.0
+    with slot:
+        as_.verplaatsing_bijwerken()
+        begin = doel = as_.positie
+        as_.regel_tijd = None
+    while not hard.is_set():
+        nu = time.monotonic()
+        dt = max(0.0, min(0.05, nu - meting))
+        meting = nu
+        with slot:
+            if hard.is_set():
+                break
+            a = max(0.0, float(acceleratie())) / 60 * per_toer
+            gewenst = min(max(0.0, float(rpm())) / 60 * per_toer,
+                          as_.vmax, frequentie_limiet())
+            rest = max(0.0, totaal - richting * (doel - begin))
+            if zacht.is_set():
+                gewenst = 0.0
+            elif not continu:
+                gewenst = min(gewenst, math.sqrt(2 * a * rest)) if a else min(gewenst, rest * REGEL_HZ)
+            oud = v
+            v = max(v - a * dt, min(v + a * dt, gewenst)) if a else gewenst
+            afstand = (oud + v) / 2 * dt
+            if not continu:
+                afstand = min(afstand, rest)
+            doel += richting * afstand
+            if not continu and richting * (doel - begin) >= totaal - 1e-9:
+                v = 0.0
+            as_.amax = a
+            as_.regel(nu, doel, richting * v, precies=not continu)
+            klaar = (not continu and richting * (doel - begin) >= totaal - 1e-9
+                     and v == 0.0 and abs(doel - as_.positie) <= POSITIE_RUIS)
+            if as_.freq == 0.0 and ((zacht.is_set() and v == 0.0) or klaar):
+                break
+        volgende += 1 / REGEL_HZ
+        wacht = volgende - time.monotonic()
+        if wacht < 0:
+            volgende = time.monotonic()
+        elif hard.wait(wacht):
+            break
 
 
 # ============================================================
@@ -848,7 +906,7 @@ class Machine:
                     if bezig:
                         raise ValueError("Er draait al een motor · druk eerst Stop")
                     richting = 1 if float(data["richting"]) > 0 else -1
-                    rpm = min(max(float(data.get("rpm", 10)), 1.0), TEST_MAX_RPM)
+                    rpm = min(max(float(data.get("rpm", 10)), 0.01), TEST_MAX_RPM)
                     stappen = 0
                     if actie == "beweeg":
                         stappen = int(data["stappen"])
@@ -878,42 +936,13 @@ class Machine:
 
     def _test_lus(self, naam, richting, totaal, continu, rpm):
         as_ = self.assen[naam]
-        dt = 1 / REGEL_HZ
-        per_toer = as_.spr * 2 * math.pi
-        doel_v = min(rpm / 60 * per_toer, frequentie_limiet() * DOEL_MARGE)
-        a = TEST_VERSNELLING / 60 * per_toer
-        v = 0.0
-        gedaan = 0.0
+        grenzen = as_.vmax, as_.amax
         try:
             with self.slot:
-                if self._test_stop.is_set():
-                    return
-                as_.zet_richting(richting)
-            while True:
-                with self.slot:
-                    if self._test_stop.is_set():
-                        break
-                    n = as_.stappen.verplaatsing()
-                    as_.positie += as_.richting * n
-                    gedaan += n
-                    rest = None if continu else totaal - gedaan
-                    if rest is not None and rest <= 0.5:
-                        break
-                    if self._test_zacht.is_set():
-                        v -= a * dt
-                        if v < MIN_FREQ:
-                            break
-                    elif rest is not None and v * v / (2 * a) >= rest:
-                        v -= a * dt                       # op tijd afremmen voor het doel
-                    else:
-                        v = min(doel_v, v + a * dt)
-                    v = max(v, MIN_FREQ)
-                    if rest is not None:
-                        v = min(v, max(MIN_FREQ, rest * REGEL_HZ))   # nooit voorbij het doel
-                    as_.stappen.zet_snelheid(v)
-                    as_.stappen.start()
-                    as_.freq = as_.richting * v
-                time.sleep(dt)
+                as_.vmax = frequentie_limiet() * DOEL_MARGE
+            test_beweging(as_, richting, totaal, continu, lambda: rpm,
+                          lambda: TEST_VERSNELLING, self._test_stop,
+                          self._test_zacht, self.slot)
         except Exception as fout:
             with self.slot:
                 self.hardware_fout = True
@@ -921,12 +950,11 @@ class Machine:
         finally:
             with self.slot:
                 try:
-                    as_.stappen.stop()
-                    as_.positie += as_.richting * as_.stappen.verplaatsing()
-                    as_.positie = float(round(as_.positie))   # hele stappen
-                except Exception:
-                    pass
-                as_.freq = 0.0
+                    as_.stop()
+                except Exception as fout:
+                    self.hardware_fout = True
+                    self._alles_stop(f"Motortest stoppen mislukt: {fout}")
+                as_.vmax, as_.amax = grenzen
 
     # ============================================================
     # RIT: de Pi speelt zelf een vooraf berekende beweging af
@@ -3931,7 +3959,7 @@ def main():
 #
 #   DEEL 5 · TESTPROGRAMMA (Afsluiten → code 9999)
 #
-#   Het losse testprogramma motio_drivertest.py, ongewijzigd ingebouwd.
+#   Testbediening met dezelfde motorregeling en PWM als het tekenprogramma.
 #   MOTIO start het met:  python3 motio_touch.py --drivertest --boven
 #   Je kunt het ook zelf starten:  python3 motio_touch.py --drivertest
 #
@@ -3941,7 +3969,7 @@ DRIVERTEST = r'''#!/usr/bin/env python3
 """
 MOTIO · drivertest voor de nieuwe DRV8825-drivers (Raspberry Pi 5, touchscreen).
 
-Gebruikt dezelfde bedrading en dezelfde hardware-PWM als dev2.py / motio.py:
+Gebruikt rechtstreeks de gedeelde motorregeling en hardware-PWM uit dev2.py:
   motor A: STEP GPIO12 (pin 32), DIR GPIO5  (pin 29)
   motor B: STEP GPIO13 (pin 33), DIR GPIO6  (pin 31)
   motor C: STEP GPIO18 (pin 12), DIR GPIO23 (pin 16)
@@ -3956,226 +3984,31 @@ Stop eerst dev2.py / motio.py: twee programma's kunnen de pinnen niet tegelijk g
 Afsluiten: knop "Afsluiten" of Esc.
 """
 import argparse
-import glob
+import math
 import os
-import subprocess
 import threading
 import time
 
-# ---------------------------------------------------------------------------
-# Instellingen (zelfde als dev2.py)
-# ---------------------------------------------------------------------------
-PINNEN = {
-    "A": {"step": 12, "dir": 5},
-    "B": {"step": 13, "dir": 6},
-    "C": {"step": 18, "dir": 23},
-}
-ENABLE = 22               # één pin voor alle drivers; of een lijst, bv. [22, 27, 26]
-SLEEP = [17, 24, 25]      # SLP van driver A, B, C elk op een eigen pin (pin 11, 18, 22)
-WAKKER_WACHT = 0.002
-
-PWM_CHANNEL = {12: 0, 13: 1, 18: 2}
-PWM_ALT = {12: "a0", 13: "a0", 18: "a3"}
-PWM_CHIP = None            # None = automatisch zoeken
-
-VOLLE_STAPPEN = 200        # 1,8° per stap
-MICROSTAPPEN = {"A": 32, "B": 32, "C": 32}   # jumpers op de driver: M0=3,3V M1=GND M2=3,3V
-OMKEREN = {"A": False, "B": False, "C": False}
-
-REGEL_HZ = 100
-MIN_FREQ = 20              # stappen/s
-MAX_FREQ = 4000            # stappen/s (zelfde grens als dev2.py)
+# De bediening hieronder gebruikt de motorcode bovenaan ditzelfde bestand.
+# MOTOR wordt door start_drivertest meegegeven; geen tweede GPIO/PWM-implementatie.
+PINNEN = MOTOR["PINNEN"]
+ENABLE, SLEEP = MOTOR["ENABLE"], MOTOR["SLEEP"]
+WAKKER_WACHT = MOTOR["WAKKER_WACHT"]
+MICROSTAPPEN = MOTOR["MICROSTAPPEN"]
+MAX_FREQ = MOTOR["MAX_FREQ"]
+VOLLE_STAPPEN = 360 / MOTOR["STAPHOEK"]
 
 
-# ---------------------------------------------------------------------------
-# Hardware-PWM (overgenomen uit dev2.py)
-# ---------------------------------------------------------------------------
-def zoek_pwm_chip():
-    if PWM_CHIP is not None:
-        pad = f"/sys/class/pwm/pwmchip{PWM_CHIP}"
-        return pad if os.path.isdir(pad) else None
-    for chip in sorted(glob.glob("/sys/class/pwm/pwmchip*")):
-        try:
-            apparaat = os.path.realpath(os.path.join(chip, "device"))
-            with open(os.path.join(chip, "npwm")) as f:
-                kanalen = int(f.read())
-        except (OSError, ValueError):
-            continue
-        if "98000.pwm" in apparaat and kanalen >= 3:
-            return chip
-    return None
-
-
-def zet_pin_op_pwm(pin):
-    try:
-        subprocess.run(["pinctrl", "set", str(pin), PWM_ALT[pin]],
-                       check=True, capture_output=True)
-        uit = subprocess.run(["pinctrl", "get", str(pin)],
-                             capture_output=True, text=True).stdout
-        return "PWM" in uit
-    except (OSError, subprocess.CalledProcessError):
-        return False
-
-
-class HardwarePWM:
-    """Stappulsen uit de PWM van de Pi: geen haperingen door Python."""
-
-    def __init__(self, chip, kanaal):
-        self.chip = chip
-        self.kanaal = kanaal
-        self.pad = f"{chip}/pwm{kanaal}"
-        if not os.path.isdir(self.pad):
-            self._schrijf(f"{chip}/export", kanaal)
-            for _ in range(50):
-                if os.access(f"{self.pad}/period", os.W_OK):
-                    break
-                time.sleep(0.02)
-        self._schrijf(f"{self.pad}/enable", 0)
-        with open(f"{self.pad}/period") as f:
-            self.periode_ns = int(f.read())
-        if self.periode_ns <= 0:
-            self.periode_ns = 10_000_000
-            self._schrijf(f"{self.pad}/period", self.periode_ns)
-            self._schrijf(f"{self.pad}/duty_cycle", self.periode_ns // 2)
-        self.aan = False
-        self.freq = 1e9 / self.periode_ns
-        self.teller = 0.0
-        self.sinds = time.monotonic()
-
-    def _schrijf(self, pad, waarde):
-        with open(pad, "w") as f:
-            f.write(str(waarde))
-
-    def _tel(self):
-        nu = time.monotonic()
-        if self.aan:
-            self.teller += (nu - self.sinds) * self.freq
-        self.sinds = nu
-
-    def verplaatsing(self):
-        self._tel()
-        n, self.teller = self.teller, 0.0
-        return n
-
-    def zet_snelheid(self, f):
-        self._tel()
-        nieuw = int(round(1e9 / f))
-        if nieuw >= self.periode_ns:
-            self._schrijf(f"{self.pad}/period", nieuw)
-            self._schrijf(f"{self.pad}/duty_cycle", nieuw // 2)
-        else:
-            self._schrijf(f"{self.pad}/duty_cycle", nieuw // 2)
-            self._schrijf(f"{self.pad}/period", nieuw)
-        self.periode_ns = nieuw
-        self.freq = 1e9 / nieuw
-
-    def start(self):
-        if not self.aan:
-            self._tel()
-            self._schrijf(f"{self.pad}/enable", 1)
-            self.aan = True
-
-    def stop(self):
-        if self.aan:
-            self._tel()
-            self._schrijf(f"{self.pad}/enable", 0)
-            self.aan = False
-
-    def sluit(self):
-        try:
-            self.stop()
-            self._schrijf(f"{self.chip}/unexport", self.kanaal)
-        except OSError:
-            pass
-
-
-class SimPWM(HardwarePWM):
-    def __init__(self):
-        self.aan = False
-        self.freq = 100.0
-        self.teller = 0.0
-        self.sinds = time.monotonic()
-
-    def zet_snelheid(self, f):
-        self._tel()
-        self.freq = float(f)
-
-    def start(self):
-        self._tel()
-        self.aan = True
-
-    def stop(self):
-        self._tel()
-        self.aan = False
-
-    def sluit(self):
-        pass
-
-
-class SimPin:
-    def __init__(self, waarde=False):
-        self.value = int(waarde)
-
-    def on(self):
-        self.value = 1
-
-    def off(self):
-        self.value = 0
-
-    def close(self):
-        pass
-
-
-def maak_uitgang(pin, sim, waarde=False):
-    if isinstance(pin, (list, tuple)):
-        return Groep([maak_uitgang(p, sim, waarde) for p in pin])
-    if sim:
-        return SimPin(waarde)
-    from gpiozero import OutputDevice
-    return OutputDevice(pin, initial_value=waarde)
-
-
-class Groep:
-    """Meerdere pinnen die altijd samen hetzelfde doen (bv. SLP van elke driver apart)."""
-    def __init__(self, delen):
-        self.delen = delen
-
-    def on(self):
-        for d in self.delen:
-            d.on()
-
-    def off(self):
-        for d in self.delen:
-            d.off()
-
-    def close(self):
-        for d in self.delen:
-            try:
-                d.close()
-            except Exception:
-                pass
-
-
-# ---------------------------------------------------------------------------
-# Eén as
-# ---------------------------------------------------------------------------
 class As:
+    """Alleen een adapter voor de testknoppen; de motorregeling is gedeeld."""
+
     def __init__(self, naam, machine, chip, sim):
         self.naam = naam
         self.m = machine
-        self.spr = VOLLE_STAPPEN * MICROSTAPPEN[naam]   # stappen per omwenteling
-        step = PINNEN[naam]["step"]
-        if sim:
-            self.pwm = SimPWM()
-        else:
-            if chip is None or not zet_pin_op_pwm(step):
-                raise RuntimeError(f"GPIO{step}: hardware-PWM niet beschikbaar. "
-                                   "Controleer de PWM-overlay in /boot/firmware/config.txt.")
-            self.pwm = HardwarePWM(chip, PWM_CHANNEL[step])
-        self.dir = maak_uitgang(PINNEN[naam]["dir"], sim)
+        self.motor = MOTOR["As"](naam, chip)
+        self.motor.vmax = MOTOR["frequentie_limiet"]()
+        self.spr = round(self.motor.spr * 2 * math.pi)  # stappen per omwenteling voor de UI
         self.lock = threading.Lock()
-        self.positie = 0.0     # stappen
-        self.v = 0.0           # stappen/s met teken
         self.bezig = False
         self.modus = "Stil"
         self._zacht = threading.Event()
@@ -4186,7 +4019,9 @@ class As:
         if self.bezig:
             return f"Motor {self.naam} draait al – eerst stoppen"
         if not self.m.drivers_aan:
-            self.m.zet_drivers(True)
+            melding = self.m.zet_drivers(True)
+            if not self.m.drivers_aan:
+                return melding
         self._zacht.clear()
         self._hard.clear()
         self.bezig = True
@@ -4201,76 +4036,52 @@ class As:
 
     def hard_stop(self):
         self._hard.set()
-        if self._draad:
+        if self._draad and self._draad is not threading.current_thread():
             self._draad.join(timeout=1)
-        self.pwm.stop()
+            if self._draad.is_alive():
+                raise RuntimeError(f"Motor {self.naam}: test stopt niet")
+        with self.lock:
+            self.motor.stop()
 
     def _lus(self, richting, totaal, continu):
-        dt = 1 / REGEL_HZ
-        gedaan = 0.0
-        v = 0.0
+        fout = None
         try:
-            hoog = (richting > 0) != OMKEREN[self.naam]
-            self.dir.on() if hoog else self.dir.off()
-            time.sleep(0.001)
-            while not self._hard.is_set():
-                stap = self.pwm.verplaatsing()
-                gedaan += stap
-                with self.lock:
-                    self.positie += richting * stap
-                rest = None if continu else totaal - gedaan
-                if rest is not None and rest <= 0.5:
-                    break
-                doel = min(self.m.rpm / 60 * self.spr, MAX_FREQ)
-                a = self.m.accel / 60 * self.spr
-                if a <= 0:
-                    if self._zacht.is_set():
-                        break
-                    v = doel
-                elif self._zacht.is_set():
-                    v -= a * dt
-                    if v < MIN_FREQ:
-                        break
-                elif rest is not None and v * v / (2 * a) >= rest:
-                    v = v - a * dt              # afremmen voor het doel
-                elif v < doel:
-                    v = min(doel, v + a * dt)
-                else:
-                    v = max(doel, v - a * dt)
-                v = max(v, MIN_FREQ)
-                if rest is not None:
-                    v = min(v, max(MIN_FREQ, rest * REGEL_HZ))  # niet voorbij het doel
-                self.pwm.zet_snelheid(v)
-                self.pwm.start()
-                with self.lock:
-                    self.v = richting * v
-                self._hard.wait(dt)
-        except Exception as fout:
-            self.m.melding = f"Motor {self.naam}: {fout}"
+            MOTOR["test_beweging"](self.motor, richting, totaal, continu,
+                                   lambda: self.m.rpm, lambda: self.m.accel,
+                                   self._hard, self._zacht, self.lock)
+        except Exception as probleem:
+            fout = probleem
         finally:
-            self.pwm.stop()
-            stap = self.pwm.verplaatsing()
-            with self.lock:
-                self.positie += richting * stap
-                self.v = 0.0
+            try:
+                with self.lock:
+                    self.motor.stop()
+            except Exception as probleem:
+                fout = probleem
             self.bezig = False
             self.modus = "Stil"
+        if fout is not None:
+            self.m.melding = f"Motor {self.naam}: {fout}"
+            self.m.hardware_fout = True
+            self.m.zet_drivers(False)
 
     def status(self):
         with self.lock:
-            pos, v = self.positie, self.v
+            self.motor.verplaatsing_bijwerken()
+            pos, v = self.motor.positie, self.motor.freq
         return {"graden": pos / self.spr * 360, "toer": pos / self.spr,
                 "stappen": round(pos), "rpm": v / self.spr * 60,
                 "bezig": self.bezig, "modus": self.modus}
 
     def nul(self):
         with self.lock:
-            self.positie = 0.0
+            if self.bezig:
+                self.m.melding = "Stop de motor voor je de positie op nul zet"
+            else:
+                self.motor.synchroniseer(0.0)
 
     def sluit(self):
         self.hard_stop()
-        self.pwm.sluit()
-        self.dir.close()
+        self.motor.sluit()
 
 
 # ---------------------------------------------------------------------------
@@ -4282,13 +4093,14 @@ class Machine:
         self.rpm = 10.0
         self.accel = 20.0      # tpm per seconde
         self.drivers_aan = False
+        self.hardware_fout = False
         self.melding = ""
-        chip = None if sim else zoek_pwm_chip()
+        chip = None if sim else MOTOR["zoek_pwm_chip"]()
         if not sim and chip is None:
             raise RuntimeError("Geen hardware-PWM gevonden (98000.pwm). "
                                "Controleer de PWM-overlay in /boot/firmware/config.txt.")
-        self.enable = maak_uitgang(ENABLE, sim, True)    # hoog = drivers uit
-        self.sleep = maak_uitgang(SLEEP, sim, False)     # laag = slapen
+        self.enable = MOTOR["maak_uitgang"](ENABLE, True)    # hoog = drivers uit
+        self.sleep = MOTOR["maak_uitgang"](SLEEP, False)     # laag = slapen
         self.assen = {}
         try:
             for naam in PINNEN:
@@ -4299,16 +4111,28 @@ class Machine:
 
     def zet_drivers(self, aan):
         if aan:
+            if self.hardware_fout:
+                return "Motorsturing geblokkeerd · herstart het testprogramma"
             self.sleep.on()
             time.sleep(WAKKER_WACHT)
             self.enable.off()
             self.drivers_aan = True
             return "Drivers aan · motoren houden vast"
-        for a in self.assen.values():
-            a.hard_stop()
-        self.enable.on()
-        self.sleep.off()
         self.drivers_aan = False
+        # Ook bij een mislukte PWM-write alle bruggen en alle assen uitschakelen.
+        acties = [("ENABLE", self.enable.on)]
+        acties += [(naam, as_.hard_stop) for naam, as_ in self.assen.items()]
+        acties.append(("SLEEP", self.sleep.off))
+        fouten = []
+        for naam, actie in acties:
+            try:
+                actie()
+            except Exception as fout:
+                fouten.append(f"{naam}: {fout}")
+        if fouten:
+            self.hardware_fout = True
+            self.melding = "; ".join(fouten) + " · herstart het testprogramma"
+            return self.melding
         return "Drivers uit · assen draaien vrij"
 
     def noodstop(self):
@@ -4433,8 +4257,8 @@ class App:
         kol.grid(row=1, column=0, sticky="nsew")
         kol.grid_columnconfigure(0, weight=1)
         sp = self.kaart(kol, "Snelheid (toeren/min)", 0)
-        self._schuif(sp, 1, MAX_FREQ * 60 // (VOLLE_STAPPEN * max(MICROSTAPPEN.values())),
-                     self.m.rpm, lambda v: setattr(self.m, "rpm", v), 1)
+        self._schuif(sp, 0.01, MAX_FREQ * 60 / (VOLLE_STAPPEN * max(MICROSTAPPEN.values())),
+                     self.m.rpm, lambda v: setattr(self.m, "rpm", v), 0.01, resolutie=0.01)
         ac = self.kaart(kol, "Acceleratie (tpm per s, 0 = geen)", 1)
         self._schuif(ac, 0, 100, self.m.accel, lambda v: setattr(self.m, "accel", v), 5)
 
@@ -4449,12 +4273,12 @@ class App:
         self.drv_tekst = tk.Label(dr, bg=CARD, fg=MUTED, font=self.fsmall, anchor="w")
         self.drv_tekst.pack(anchor="w", pady=(self.pad, 0))
 
-    def _schuif(self, ouder, lo, hi, waarde, actie, stap):
+    def _schuif(self, ouder, lo, hi, waarde, actie, stap, resolutie=1):
         tk = self.tk
         rij = tk.Frame(ouder, bg=CARD)
         rij.pack(fill="x")
         rij.grid_columnconfigure(1, weight=1)
-        sc = tk.Scale(rij, from_=lo, to=hi, orient="horizontal", resolution=1,
+        sc = tk.Scale(rij, from_=lo, to=hi, orient="horizontal", resolution=resolutie,
                       font=self.fb, bg=CARD, fg=FG, troughcolor=GREY,
                       activebackground=BLUE, highlightthickness=0, bd=0,
                       sliderrelief="flat", width=self.pad * 5,
@@ -4587,12 +4411,17 @@ if __name__ == "__main__":
 
 
 def start_drivertest():
-    """Voert het ingebouwde testprogramma uit, alsof het een apart bestand is."""
+    """Start de testbediening met de motorcode en instellingen van dit bestand."""
+    global DEMO
     sys.argv = ["motio_drivertest"] + [a for a in sys.argv[1:] if a != "--drivertest"]
-    exec(compile(DRIVERTEST, "motio_drivertest.py", "exec"), {"__name__": "__main__"})
+    DEMO = "--sim" in sys.argv
+    gedeeld = {naam: globals()[naam] for naam in (
+        "PINNEN", "ENABLE", "SLEEP", "WAKKER_WACHT", "MICROSTAPPEN", "STAPHOEK",
+        "MAX_FREQ", "As", "maak_uitgang", "zoek_pwm_chip", "frequentie_limiet", "test_beweging")}
+    exec(compile(DRIVERTEST, "motio_drivertest.py", "exec"),
+         {"__name__": "__main__", "MOTOR": gedeeld})
 
 
 
 if __name__ == "__main__":
     main()
-    
