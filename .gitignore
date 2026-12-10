@@ -3,6 +3,6 @@ __pycache__/
 *.pyc
 .venv/
 
-# Lokale werkbestanden; historische exemplaren staan onder Development/
+# Lokale werkbestanden
 /tmp/
 /output/

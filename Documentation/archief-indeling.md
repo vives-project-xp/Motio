@@ -14,9 +14,9 @@ Geordend op 10 december 2026 vanuit commit `27252a1` (Archiveer oude prototypes 
 | `Research/gShield v5b` | `Research/gShield-v5b/geschiedenis` |
 | `Research/assets` | `assets bij BoxV1, Fusion-tandwiel en Stappenmotoren` |
 | `Software/TestCode/TestCode RPI5` | `Software/TestCode/RaspberryPi5/testcode_rpi5.py` |
-| `tmp/simv7-tools` | `Development/python-packages/simv7-tools` |
-| `tmp/*.py en tmp/*.js` | `Development/scripts` |
-| `tmp/logs en analyseresultaten` | `Development/reports en Development/references` |
+| `tmp/simv7-tools` | Niet meer meegeleverd; pakketten installeren via requirements |
+| `tmp/*.py en tmp/*.js` | Niet meer meegeleverd; oude hulpmiddelen staan nog in commit `31311e8` |
+| `tmp/logs en analyseresultaten` | Niet meer meegeleverd; oude resultaten staan nog in commit `31311e8` |
 | `output` | `Documentation/assets/historische-uitvoer` |
 
 De simulatorversies onder `Software/WARD-SIM/` houden hun bestaande paden.
@@ -44,8 +44,8 @@ Van 1.682 oorspronkelijke bestanden zijn 14 dubbele kopieën samengevoegd. Voor 
 
 ## Behoud en aanpassingen
 
-Alle oorspronkelijke bestanden hebben een vindplaats in de nieuwe structuur. Binaire bestanden, ontwerpen, simulatorcode en de bewaarde Python-pakketten zijn inhoudelijk behouden. Bij verplaatste Markdown-documenten zijn relatieve links en afbeeldingen bijgewerkt. De oorspronkelijke project-README staat in [Projectoverzicht-historisch.md](Projectoverzicht-historisch.md).
+Bij de eerste ordening zijn alle oorspronkelijke bestanden ondergebracht in de nieuwe structuur. Daarna is de map met losse ontwikkelhulp op verzoek verwijderd: eenmalige scripts, analyseresultaten en meegekopieerde Python-pakketten worden niet meer meegeleverd. Die inhoud blijft terug te vinden in commit `31311e8`. Ontwerpen, simulatorversies en projectdocumentatie blijven behouden. De oorspronkelijke project-README staat in [Projectoverzicht-historisch.md](Projectoverzicht-historisch.md).
 
-Vijf codebestanden hebben uitsluitend een gewijzigd bestandspad: de twee Fusion-wigkoppelingen in Box V2/V3, de paneel-afstemmingstest, het SIMV7-printscript en de patroon-snelheidsanalyse. Hun afhankelijkheden zijn met de mappen meeverhuisd. Er zijn geen historische ontwikkel- of exportscripts uitgevoerd om ontwerpen opnieuw te genereren.
+De paden van de twee Fusion-wigkoppelingen in Box V2/V3 en de paneel-afstemmingstest zijn bijgewerkt. Het SIMV7-printscript gebruikt geïnstalleerde pakketten of de optionele omgevingsvariabele `MOTIO_PYTHON_MODULES`. Er zijn geen historische ontwikkel- of exportscripts uitgevoerd om ontwerpen opnieuw te genereren.
 
-Nieuwe lokale tmp- en output-bestanden blijven buiten Git. De eerder bijgehouden historische inhoud uit die mappen staat onder Development en Documentation.
+Nieuwe lokale tmp- en output-bestanden blijven buiten Git. De vier oude previewbeelden uit output blijven onder Documentation bewaard.
