@@ -71,3 +71,7 @@ De [branch archive](https://github.com/vives-project-xp/Motio/tree/archive) beva
 Ward Dereeper, Jarno Bostyn, Kyell De Windt, Cobe Dudal en Tibo Morgan.
 
 VIVES Hogeschool · Bachelor Elektronica-ICT · Project Experience · academiejaar 2026–2027.
+
+## Poster
+
+<img src="./Documentation/assets/eind_poster_motio.png" height="auto" width="380">
