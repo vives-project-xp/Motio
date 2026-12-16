@@ -6,4 +6,4 @@
 | [Scrum](Scrum/README.md) | Voortgang, afspraken en openstaande acties |
 | [assets](assets/README.md) | Poster, projectcanvas en beelden van kast en simulator |
 
-De aansluitingen staan bij [Hardware/Schemas](../Hardware/Schemas/README.md). Voor gebruik op de Pi kopiëren jullie alleen dev2.py; de opstartgids beschrijft ook het ingebouwde testprogramma.
+De aansluitingen staan bij [Hardware/Schemas](../Hardware/Schemas/README.md). Voor gebruik op de Pi kopiëren jullie alleen MotioMenu.py; de opstartgids beschrijft ook het ingebouwde testprogramma.
