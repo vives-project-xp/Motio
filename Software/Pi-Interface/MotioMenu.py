@@ -8,7 +8,7 @@
 #   2. SIMULATIE      een samenvatting van de MOTIO-simulator (Simulator/js), die
 #                     patronen, Home en veiligheid uitrekent in de browser.
 #   3. INTERFACE      de bedieningspagina voor het 800 x 600 touchscreen:
-#                     Patronen, Woord, Motoren (elke motor apart testen) en Machine.
+#                     hoofdmenu (Patroon, Woord, Zelf maken) → klaarzetten → tekenen → hoofdmenu.
 #   4. WEBSERVER      toont de pagina en geeft de motorhoeken door aan de motoren.
 #
 # Opgesplitst: het scherm PLANT (rekent HOME en het hele patroon vooraf uit als tabel van
@@ -16,20 +16,20 @@
 # een druk scherm de motoren niet meer laten haperen; het scherm volgt wat de Pi doet.
 #
 # Starten:
-#   python3 motio_touch.py            (op de Pi: stuurt de echte motoren aan, zoals motio.py)
-#   python3 motio_touch.py --test A --mechanica-los (6400 pulsen voor een losse motor)
-#   python3 motio_touch.py --software (langzame GPIO-diagnose, maximaal 200 Hz)
-#   python3 motio_touch.py --blad     (kalibratieblad maken om af te drukken, voor Afstellen → meting)
-#   python motio_touch.py --demo      (op een laptop, zonder GPIO: er beweegt niets)
-#   python3 motio_touch.py --snelheid 2  (tekensnelheid: 1 = origineel, 2 = dubbel, zie SNELHEID)
-#   python3 motio_touch.py --drivertest  (alleen het testprogramma; ook via Afsluiten → code 9999)
-#   python3 motio_touch.py --diagnose    (elke motor apart een kwart toer + pinnen tonen)
+#   python3 MotioMenu.py            (op de Pi: stuurt de echte motoren aan, zoals motio.py)
+#   python3 MotioMenu.py --test A --mechanica-los (6400 pulsen voor een losse motor)
+#   python3 MotioMenu.py --software (langzame GPIO-diagnose, maximaal 200 Hz)
+#   python3 MotioMenu.py --blad     (blad met raster op ware grootte om af te drukken en na te meten)
+#   python MotioMenu.py --demo      (op een laptop, zonder GPIO: er beweegt niets)
+#   python3 MotioMenu.py --snelheid 2  (tekensnelheid: 1 = origineel, 2 = dubbel, zie SNELHEID)
+#   python3 MotioMenu.py --drivertest  (alleen het testprogramma; ook via Afsluiten → code 9999)
+#   python3 MotioMenu.py --diagnose    (elke motor apart een kwart toer + pinnen tonen)
 #   Alles wat MOTIO meldt, staat ook in motio_log.txt naast dit bestand.
 #
-# Bovenaan het scherm toont een badge wat er aangestuurd wordt:
-#   groen "MOTOREN"  = echte motoren · geel "DEMO" = niets beweegt · rood = geen verbinding
+# Bovenaan het scherm verschijnt alleen een badge als er iets bijzonders is:
+#   geel "DEMO" = niets beweegt · rood = geen verbinding
 #
-# Afsluiten: knop EXIT rechtsboven en de code invoeren (AFSLUIT_CODE).
+# Afsluiten: knop Afsluiten in het hoofdmenu en de code invoeren (AFSLUIT_CODE).
 #
 # -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
 
@@ -91,7 +91,7 @@ PWM_CHIP = None
 STAPHOEK = 1.8        # graden per volle stap (SY42STH38-1684A)
 # Instelling op ELKE driver apart (jumpers/schakelaars). Controleer met --test A/B/C:
 # draait de as 2 toeren i.p.v. 1, dan staat die driver op de helft (bv. 8 i.p.v. 16).
-MICROSTAPPEN = {"A": 32, "B": 32, "C": 32}  # DRV8825: M0=3,3 V, M1=GND, M2=3,3 V
+MICROSTAPPEN = {"A": 8, "B": 8, "C": 8}  # alles 1/8: M0=3,3 V, M1=3,3 V, M2=GND
 
 # Hoogste snelheid (toeren/min) en versnelling (toeren/min per seconde) per motor
 # zonder trillen, gemeten met het testprogramma. De regeling blijft hier altijd onder,
@@ -108,8 +108,9 @@ def stappen_per_rad(naam):
 
 REGEL_HZ = 100        # zo vaak per seconde wordt de snelheid bijgesteld
 KP = 6.0              # hoe hard een achterstand wordt bijgewerkt (1/s)
-PWM_PULS_NS = 10_000  # vaste STEP-puls van 10 µs; alleen de tussenafstand verandert
-POSITIE_RUIS = 0.5    # geschatte fracties van een microstap niet voortdurend corrigeren
+MIN_FREQ = 4          # trager dan dit: pulsen uit (stappen/s)
+KRUIP_FREQ = 2        # tijdens een beweging mag het trager dan MIN_FREQ: zo loopt de motor rond een
+                      # omkeerpunt rustig door i.p.v. telkens aan en uit te gaan (= trillen)
 MAX_FREQ = 4000       # nooit sneller dan dit (stappen/s)
 MAX_SOFTWARE_FREQ = 200  # alleen expliciete diagnosemodus; geen automatische terugval
 DOEL_MARGE = 0.8      # reserve voor de positiecorrectie van de Pi
@@ -120,7 +121,7 @@ RIT_REM = 0.5         # pauze/verder: het ritme van de rit verandert zo snel (pe
 BUFFER_TIJD = 0.25    # s: de motoren lopen zoveel achter het scherm aan en rekenen vloeiend tussen
                       # de ontvangen standen; zo overbruggen ze een bericht dat te laat komt
 VOORSPEL_TIJD = 0.08  # nooit langer vooruit voorspellen met een oude snelheid
-RUST_BAND = 8         # stappen (~0,45° bij 1/32): staat het doel stil, dan wordt een kleinere
+RUST_BAND = 2         # stappen (~0,45° bij 1/8): staat het doel stil, dan wordt een kleinere
                       # fout niet bijgeregeld. Voorkomt tikken/zoemen na het stoppen.
 
 # Tekensnelheid t.o.v. de simulator: 1 = origineel, 2 = twee keer zo snel.
@@ -128,14 +129,19 @@ RUST_BAND = 8         # stappen (~0,45° bij 1/32): staat het doel stil, dan wor
 # (snelheid x SNELHEID, versnelling x SNELHEID²), zodat dezelfde marges blijven.
 # Te hoog: de motoren slaan stappen over (tekening verschuift) of de Pi stopt
 # met "kan de simulator niet volgen". Ook in te stellen met --snelheid 2.5
-SNELHEID = 1.5       # standaardtempo; op het scherm aan te passen met − / + (binnen MOTOR_GRENZEN)
+SNELHEID = 4.0       # vast tempo x4; elk patroon blijft vanzelf binnen MOTOR_GRENZEN
+
+# Tempo van woorden (TIBO, MOTIO, VIVES ...): traag in bochten, sneller op vlotte stukken.
+WOORD = {
+    "versnelling": 0.35,   # deel van de motorgrens dat gas geven en remmen mag gebruiken.
+                           # Nog schokkerig? 0.25 (TIBO ~1:10). Mag het vlotter? 0.5 (~0:50)
+    "vloeiend": 0.4,       # s: zo lang duurt de overgang tussen gas en rem (0 = hard schakelen)
+    "pen": 40,             # mm/s: sneller gaat de pen nooit over het papier
+}
 
 AFSLUIT_CODE = "1234"  # code voor de knop Afsluiten op het scherm
 
-# Motoren testen (tabblad Motoren): hoogste snelheid en versnelling
 TEST_CODES = ["9999"]   # code bij Afsluiten die het testprogramma opent
-TEST_MAX_RPM = 30         # toeren per minuut
-TEST_VERSNELLING = 20     # toeren per minuut per seconde
 
 
 def frequentie_limiet():
@@ -205,57 +211,100 @@ class HardwareStappen:
         with open(f"{self.pad}/period") as f:
             self.periode_ns = int(f.read())
 
-        # Ook na een vorige sessie veilig beginnen: eerst duty=0, dan de periode.
-        # Een vaste korte STEP-puls vermijdt twee sysfs-writes per snelheidswijziging.
-        self._schrijf(f"{self.pad}/duty_cycle", 0)
-        self.periode_ns = 10_000_000
-        self._schrijf(f"{self.pad}/period", self.periode_ns)
-        self._schrijf(f"{self.pad}/duty_cycle", PWM_PULS_NS)
+        # Een vers geëxporteerd kanaal heeft periode 0: zet eerst 100 Hz
+        if self.periode_ns <= 0:
+            self.periode_ns = 10_000_000
+            self._schrijf(f"{self.pad}/period", self.periode_ns)
+            self._schrijf(f"{self.pad}/duty_cycle", self.periode_ns // 2)
 
+        self._begin_telling()
+
+    # Pulsen precies meetellen. De PWM van de Pi 5 (RP1) werkt zo:
+    #   - inschakelen geeft meteen een puls (stijgende flank = 1 stap);
+    #   - een nieuwe periode gaat pas in als de lopende periode afgelopen is;
+    #   - uitschakelen stopt meteen, midden in een periode.
+    # Hier volgen we die klok exact. Vroeger werd geteld als frequentie x tijd, alsof een
+    # nieuwe snelheid meteen inging: elke versnelling gaf dan een telfout en de tekening
+    # verschoof ongemerkt.
+    def _begin_telling(self):
         self.aan = False
         self.freq = 1e9 / self.periode_ns
-        self.teller = 0.0
-        self.sinds = time.monotonic()
+        self.flanken = 0                # echte stappen sinds het begin
+        self.gemeld = 0.0               # wat verplaatsing() al doorgaf
+        self.begin = time.monotonic()   # start van de lopende periode
+        self.lopend = self.periode_ns / 1e9   # duur van de lopende periode (s)
 
     def _schrijf(self, pad, waarde):
         with open(pad, "w") as f:
             f.write(str(waarde))
 
-    def _tel(self):
-        # PWM telt zelf geen pulsen: schat ze uit frequentie x tijd
+    def _volg(self):
+        """Tel de periodes die intussen afgelopen zijn."""
         nu = time.monotonic()
-        if self.aan:
-            self.teller += (nu - self.sinds) * self.freq
-        self.sinds = nu
+        while self.aan and nu - self.begin >= self.lopend:
+            self.begin += self.lopend
+            self.lopend = self.periode_ns / 1e9   # nu pas geldt de nieuwe snelheid
+            self.flanken += 1
+        return nu
 
     def verplaatsing(self):
-        """Aantal stappen sinds de vorige oproep."""
-        self._tel()
-        n, self.teller = self.teller, 0.0
+        """Aantal stappen sinds de vorige oproep (tijdens het draaien vloeiend, bij stilstand exact)."""
+        nu = self._volg()
+        stand = float(self.flanken)
+        if self.aan:
+            stand += (nu - self.begin) / self.lopend - 0.5
+        n, self.gemeld = stand - self.gemeld, stand
         return n
+
+    def _rustig_moment(self):
+        """Vlak voor een puls is niet zeker of die nog komt als we nu iets veranderen.
+        Wacht hem dan even af (minder dan 1 ms), zodat de telling altijd klopt."""
+        rest = self.lopend - (self._volg() - self.begin)
+        if self.aan and rest < 0.0005 and self.lopend > 0.002:
+            time.sleep(rest + 0.0001)
+            self._volg()
+
+    def _puls_nu(self):
+        """(Opnieuw) inschakelen: geeft meteen een stap en start een nieuwe periode."""
+        voor = time.monotonic()
+        self._schrijf(f"{self.pad}/enable", 1)
+        self.begin = (voor + time.monotonic()) / 2
+        self.lopend = self.periode_ns / 1e9
+        self.flanken += 1
+        self.aan = True
 
     def zet_snelheid(self, stappen_per_s):
         controleer_frequentie(stappen_per_s, MAX_FREQ)
+        self._rustig_moment()
         nieuw = int(round(1e9 / stappen_per_s))
-        if nieuw == self.periode_ns:
-            return
-        # RP1 kan RANGE tijdens het draaien bijwerken. Niet stoppen/herstarten en
-        # niet op grond van een geschatte pulsperiode snelheidsupdates uitstellen.
-        # Bron: Raspberry Pi Linux, drivers/pwm/pwm-rp1.c (rp1_pwm_apply).
-        self._schrijf(f"{self.pad}/period", nieuw)
-        self._tel()  # tijd van de write nog tegen de vorige frequentie tellen
+        duty = nieuw // 2
+
+        # duty mag nooit groter zijn dan de periode
+        if nieuw >= self.periode_ns:
+            self._schrijf(f"{self.pad}/period", nieuw)
+            self._schrijf(f"{self.pad}/duty_cycle", duty)
+        else:
+            self._schrijf(f"{self.pad}/duty_cycle", duty)
+            self._schrijf(f"{self.pad}/period", nieuw)
+
         self.periode_ns = nieuw
         self.freq = 1e9 / nieuw
 
+        # Versnellen vanuit heel traag: niet wachten tot de lange lopende periode om is.
+        # Zodra het volgens de nieuwe snelheid tijd is voor een stap, geven we die meteen.
+        if self.aan:
+            bezig = self._volg() - self.begin
+            if bezig >= nieuw / 1e9 and self.lopend - bezig > 1 / REGEL_HZ:
+                self._schrijf(f"{self.pad}/enable", 0)
+                self._puls_nu()
+
     def start(self):
         if not self.aan:
-            self._tel()
-            self._schrijf(f"{self.pad}/enable", 1)
-            self.aan = True
+            self._puls_nu()
 
     def stop(self):
         if self.aan:
-            self._tel()
+            self._rustig_moment()
             self._schrijf(f"{self.pad}/enable", 0)
             self.aan = False
 
@@ -300,19 +349,17 @@ class SoftwareStappen:
         self.half = 0.5 / stappen_per_s
 
     def _puls(self, half):
-        begin = time.monotonic()
         self.pin.on()
         self.geteld += 1
-        # Ook bij 0,1 Hz blijft alleen STEP kort hoog. De lange lage fase mag
-        # stop() wel afbreken, zodat join() niet op een halve pulsperiode wacht.
-        time.sleep(PWM_PULS_NS / 1e9)
+        # Niet door stop() afbreken: elke hoge en lage fase duurt minstens half.
+        time.sleep(half)
         self.pin.off()
-        self.wek.wait(max(0.0, 2 * half - (time.monotonic() - begin)))
+        time.sleep(half)
 
     def _lus(self):
         try:
             while self.aan:
-                # Dezelfde periode voor deze hele puls, ook bij snelheidswissels.
+                # Dezelfde halve periode voor beide flanken, ook bij snelheidswissels.
                 self._puls(self.half)
         except Exception as fout:
             self.fout = fout
@@ -391,23 +438,17 @@ class DemoStappen(HardwareStappen):
 
     soort = "demo"
 
+    # Zelfde telling als op de Pi, alleen gaat er niets naar de pinnen.
     def __init__(self):
-        self.aan = False
-        self.freq = 100.0
-        self.teller = 0.0
-        self.sinds = time.monotonic()
+        self.pad = "demo"
+        self.periode_ns = 10_000_000
+        self._begin_telling()
 
-    def zet_snelheid(self, stappen_per_s):
-        self._tel()
-        self.freq = float(stappen_per_s)
+    def _schrijf(self, pad, waarde):
+        pass
 
-    def start(self):
-        self._tel()
-        self.aan = True
-
-    def stop(self):
-        self._tel()
-        self.aan = False
+    def _rustig_moment(self):
+        self._volg()
 
     def sluit(self):
         pass
@@ -488,7 +529,6 @@ class As:
         self.doel = 0.0             # gewenste stand in stappen (bij ontvangst)
         self.doel_snelheid = 0.0    # stappen/s volgens de simulator
         self.freq = 0.0             # huidige snelheid met teken
-        self.regel_tijd = None      # echte verstreken tijd voor de versnellingsgrens
         self.corrigeert = False     # bij stilstand: zijn we een fout aan het wegwerken?
         self.spoor = deque()        # (tijd, stand in stappen) zoals het scherm ze doorgaf
 
@@ -498,7 +538,6 @@ class As:
         self.positie = hoek * self.spr
         self.doel = self.positie
         self.doel_snelheid = 0.0
-        self.regel_tijd = None
         self.spoor.clear()
         self.spoor.append((time.monotonic(), self.positie))
 
@@ -549,29 +588,7 @@ class As:
         self.richting = richting
         time.sleep(0.0005)   # DIR moet even stabiel zijn voor de volgende puls
 
-    def stuur_snelheid(self, gevraagd, nu):
-        """Gedeelde snelheidsopbouw, DIR-wissel en PWM voor tekenen én drivertest."""
-        dt = (1 / REGEL_HZ if self.regel_tijd is None else
-              max(0.0, min(0.05, nu - self.regel_tijd)))
-        self.regel_tijd = nu
-        limiet = min(self.vmax, frequentie_limiet())
-        f = max(-limiet, min(limiet, gevraagd))
-        # Eerst tot nul afremmen; nooit met lopende pulsen de richting omgooien.
-        if self.freq * f < 0:
-            f = 0.0
-        if self.amax > 0:
-            stap = self.amax * dt
-            f = max(self.freq - stap, min(self.freq + stap, f))
-        if f == 0.0:
-            self.stappen.stop()
-            self.freq = 0.0
-            return
-        self.zet_richting(1 if f > 0 else -1)
-        self.stappen.zet_snelheid(abs(f))
-        self.stappen.start()
-        self.freq = math.copysign(getattr(self.stappen, "freq", abs(f)), f)
-
-    def regel(self, nu, doel=None, snelheid=0.0, precies=False):
+    def regel(self, nu, doel=None, snelheid=0.0):
         """Een regelstap: snelheid = voorwaarts + correctie op de achterstand.
 
         Zonder doel volgt de motor de berichten van het scherm (met buffer); tijdens een
@@ -585,37 +602,65 @@ class As:
         self.doel = doel
         fout = doel - self.positie
 
-        # Alleen een werkelijk stilstaand doel gebruikt de rustband. Ook een
-        # beweging van bv. 0,5 stap/s blijft bewegen.
-        stil = abs(self.doel_snelheid) < 1e-12
-        if stil:
-            if abs(fout) > (POSITIE_RUIS if precies else RUST_BAND):
+        # Stilstaand doel: kleine fouten (geschatte PWM-stappen zijn nooit exact)
+        # niet bijregelen. Pas boven RUST_BAND corrigeren, dan tot binnen 1 stap.
+        # Zo tikt of zoemt de motor niet heen en weer nadat hij gestopt is.
+        if abs(self.doel_snelheid) < 1.0:
+            if abs(fout) > RUST_BAND:
                 self.corrigeert = True
-            elif abs(fout) <= POSITIE_RUIS:
+            elif abs(fout) <= 1:
                 self.corrigeert = False
+            if not self.corrigeert:
+                self.stappen.stop()
+                self.freq = 0.0
+                return fout / self.spr
         else:
             self.corrigeert = False
 
-        if stil and not self.corrigeert:
+        f = self.doel_snelheid + KP * fout
+
+        # Loopt de motor een fractie voor op het doel, dan stapt hij even wat trager in plaats
+        # van te stoppen of terug te draaien: aan/uit en heen en weer tikken voel je als trilling.
+        beweegt = not self.corrigeert
+        kant = 1 if self.doel_snelheid > 0 else -1
+        if beweegt and abs(fout) < RUST_BAND:
+            f = kant * max(f * kant, 0.5 * abs(self.doel_snelheid))
+
+        # Zacht regelen, zoals het testprogramma: nooit sneller dan deze motor aankan,
+        # en per regelstap verandert de snelheid hoogstens met zijn versnelling.
+        # Zo krijgen de motoren geen schokjes als het scherm even ongelijk rekent.
+        limiet = min(self.vmax, frequentie_limiet())
+        f = max(-limiet, min(limiet, f))
+        stap = self.amax / REGEL_HZ
+        f = max(self.freq - stap, min(self.freq + stap, f))
+        if beweegt and abs(f) < KRUIP_FREQ:
+            # Pas starten als het doel een halve stap voorligt, dan rustig doorlopen.
+            achter = fout * kant
+            loopt = self.stappen.aan and self.richting == kant
+            f = kant * KRUIP_FREQ if achter >= 0.5 or (loopt and achter > -0.5) else 0.0
+        elif not beweegt and abs(f) < MIN_FREQ:
+            f = math.copysign(MIN_FREQ, f or fout) if abs(fout) > 1 else 0.0
+
+        # Inschakelen of omkeren geeft meteen een stap: wacht tot het doel die stap nodig heeft.
+        richting = 1 if f > 0 else -1
+        if f and (not self.stappen.aan or richting != self.richting) and fout * richting < 0.5:
             f = 0.0
+
+        if f == 0.0:
+            self.stappen.stop()
         else:
-            # Geen encoderfeedback: alleen de planningsachterstand corrigeren.
-            # Ruis binnen een halve microstap geeft geen snelheidswissels.
-            correctie = fout if stil else math.copysign(max(0.0, abs(fout) - POSITIE_RUIS), fout)
-            if not stil:
-                # De geschatte positie mag een geplande beweging niet omkeren of
-                # bijna stilleggen. Maximaal 20% fasecorrectie tijdens beweging.
-                marge = (1 - DOEL_MARGE) * abs(self.doel_snelheid) / KP
-                correctie = max(-marge, min(marge, correctie))
-            f = self.doel_snelheid + KP * correctie
-        self.stuur_snelheid(f, nu)
+            self.zet_richting(richting)
+            if abs(abs(f) - abs(self.freq)) > 0.005 * abs(f) or not self.stappen.aan:
+                self.stappen.zet_snelheid(abs(f))
+            self.stappen.start()
+        # de echte PWM-frequentie (afgerond op hele nanoseconden)
+        self.freq = math.copysign(getattr(self.stappen, "freq", abs(f)), f) if f else 0.0
         return fout / self.spr
 
     def stop(self):
         self.stappen.stop()
         self.verplaatsing_bijwerken()
         self.freq = 0.0
-        self.regel_tijd = None
         self.doel = self.positie
         self.doel_snelheid = 0.0
         self.corrigeert = False
@@ -627,60 +672,6 @@ class As:
             self.stappen.sluit()
         finally:
             self.dir.close()
-
-
-# ============================================================
-# MOTORTEST: handmatige referentiebaan voor de gedeelde motorregeling
-# ============================================================
-
-
-def test_beweging(as_, richting, totaal, continu, rpm, acceleratie, hard, zacht, slot):
-    """Handmatige referentiebaan door dezelfde As.regel als een tekening.
-
-    rpm en acceleratie zijn functies: schuiven blijven tijdens de beweging werken.
-    """
-    per_toer = as_.spr * 2 * math.pi
-    meting = volgende = time.monotonic()
-    v = 0.0
-    with slot:
-        as_.verplaatsing_bijwerken()
-        begin = doel = as_.positie
-        as_.regel_tijd = None
-    while not hard.is_set():
-        nu = time.monotonic()
-        dt = max(0.0, min(0.05, nu - meting))
-        meting = nu
-        with slot:
-            if hard.is_set():
-                break
-            a = max(0.0, float(acceleratie())) / 60 * per_toer
-            gewenst = min(max(0.0, float(rpm())) / 60 * per_toer,
-                          as_.vmax, frequentie_limiet())
-            rest = max(0.0, totaal - richting * (doel - begin))
-            if zacht.is_set():
-                gewenst = 0.0
-            elif not continu:
-                gewenst = min(gewenst, math.sqrt(2 * a * rest)) if a else min(gewenst, rest * REGEL_HZ)
-            oud = v
-            v = max(v - a * dt, min(v + a * dt, gewenst)) if a else gewenst
-            afstand = (oud + v) / 2 * dt
-            if not continu:
-                afstand = min(afstand, rest)
-            doel += richting * afstand
-            if not continu and richting * (doel - begin) >= totaal - 1e-9:
-                v = 0.0
-            as_.amax = a
-            as_.regel(nu, doel, richting * v, precies=not continu)
-            klaar = (not continu and richting * (doel - begin) >= totaal - 1e-9
-                     and v == 0.0 and abs(doel - as_.positie) <= POSITIE_RUIS)
-            if as_.freq == 0.0 and ((zacht.is_set() and v == 0.0) or klaar):
-                break
-        volgende += 1 / REGEL_HZ
-        wacht = volgende - time.monotonic()
-        if wacht < 0:
-            volgende = time.monotonic()
-        elif hard.wait(wacht):
-            break
 
 
 # ============================================================
@@ -711,13 +702,8 @@ class Machine:
         self.laatste_bericht = 0.0
         self.loopt = False
         self.draad = None
-        self.test_actief = False          # motortest: drivers aan buiten het tekenen
         self._klok = None                 # verschil tussen klok van het scherm en de Pi
         self.rit = None                   # beweging die de Pi zelf afspeelt
-        self.test_draad = None
-        self.test_as = None
-        self._test_stop = threading.Event()
-        self._test_zacht = threading.Event()
         try:
             self.enable = maak_uitgang(ENABLE, True)   # hoog = drivers uit
             self.sleep = maak_uitgang(SLEEP, False)
@@ -745,9 +731,7 @@ class Machine:
     def _alles_stop(self, fout=""):
         self.aan = False
         self.vasthouden = False
-        self._test_stop.set()             # een lopende motortest stopt ook
-        self.rit = None                   # en een rit ook
-        self.test_actief = False
+        self.rit = None                   # een lopende rit stopt ook
         fouten = []
         # Eerst de gezamenlijke bruggen blokkeren. Een kapotte sysfs/PWM-write
         # mag ENABLE of SLEEP nooit overslaan, en ook de andere assen niet.
@@ -790,10 +774,6 @@ class Machine:
                     return self.status()
                 if not isinstance(data, dict) or type(data.get("aan")) is not bool:
                     raise ValueError("Motorbericht verwacht aan=true of aan=false")
-                if self.test_actief:
-                    if not data["aan"]:
-                        return self.status()      # motortest loopt: drivers aan laten
-                    self._alles_stop()            # tekenen begint: motortest eerst afsluiten
                 if not data["aan"]:
                     self._alles_stop()
                     if not self.hardware_fout:
@@ -859,102 +839,7 @@ class Machine:
             },
             "stappen_per_omw": {n: round(a.spr * 2 * math.pi) for n, a in self.assen.items()},
             "rit": self.rit_status(),
-            "test": {
-                "actief": self.test_actief,
-                "bezig": self.test_draad is not None and self.test_draad.is_alive(),
-                "as": self.test_as,
-            },
         }
-
-    # ============================================================
-    # MOTORTEST: één motor apart laten draaien (alleen als MOTIO UIT staat)
-    # ============================================================
-    # Gebruikt dezelfde pulsgenerator en DIR-pin als het tekenen. Zolang de test
-    # loopt, negeert de machine de "aan=false"-berichten van het scherm, zodat de
-    # drivers aan blijven. Tekenen (AAN) of STOP beëindigt de test altijd.
-
-    def test(self, data):
-        melding = ""
-        with self.slot:
-            try:
-                if self.sluitend or self.hardware_fout:
-                    raise RuntimeError("Motoren geblokkeerd; herstart het programma")
-                if self.aan:
-                    raise ValueError("Zet MOTIO eerst UIT om de motoren apart te testen")
-                if not isinstance(data, dict):
-                    raise ValueError("Ongeldig testbericht")
-                actie = data.get("actie")
-                bezig = self.test_draad is not None and self.test_draad.is_alive()
-                if actie == "drivers":
-                    if data.get("aan"):
-                        self._drivers(True)
-                        self.test_actief = True
-                    else:
-                        self._alles_stop()
-                elif actie == "noodstop":
-                    self._alles_stop()
-                elif actie == "stop":
-                    self._test_zacht.set()
-                elif actie == "nul":
-                    if bezig:
-                        raise ValueError("Wacht tot de motor stilstaat")
-                    self.assen[data["as"]].positie = 0.0
-                elif actie in ("beweeg", "continu"):
-                    naam = data["as"]
-                    if naam not in self.assen:
-                        raise ValueError("Onbekende motor")
-                    if bezig:
-                        raise ValueError("Er draait al een motor · druk eerst Stop")
-                    richting = 1 if float(data["richting"]) > 0 else -1
-                    rpm = min(max(float(data.get("rpm", 10)), 0.01), TEST_MAX_RPM)
-                    stappen = 0
-                    if actie == "beweeg":
-                        stappen = int(data["stappen"])
-                        if not 0 < stappen <= 10 * self.assen[naam].spr * 2 * math.pi:
-                            raise ValueError("Aantal stappen buiten bereik")
-                    if not self.test_actief:
-                        self._drivers(True)
-                        self.test_actief = True
-                    self._test_stop.clear()
-                    self._test_zacht.clear()
-                    self.test_as = naam
-                    self.test_draad = threading.Thread(
-                        target=self._test_lus, args=(naam, richting, stappen, actie == "continu", rpm),
-                        daemon=True)
-                    self.test_draad.start()
-                else:
-                    raise ValueError("Onbekende testactie")
-            except (ValueError, KeyError, TypeError) as fout:
-                melding = str(fout)
-            except Exception as fout:
-                self.hardware_fout = True
-                self._alles_stop(f"Motortest mislukt: {fout}")
-                melding = self.fout
-            antwoord = self.status()
-        antwoord["melding"] = melding
-        return antwoord
-
-    def _test_lus(self, naam, richting, totaal, continu, rpm):
-        as_ = self.assen[naam]
-        grenzen = as_.vmax, as_.amax
-        try:
-            with self.slot:
-                as_.vmax = frequentie_limiet() * DOEL_MARGE
-            test_beweging(as_, richting, totaal, continu, lambda: rpm,
-                          lambda: TEST_VERSNELLING, self._test_stop,
-                          self._test_zacht, self.slot)
-        except Exception as fout:
-            with self.slot:
-                self.hardware_fout = True
-                self._alles_stop(f"Motortest mislukt: {fout}")
-        finally:
-            with self.slot:
-                try:
-                    as_.stop()
-                except Exception as fout:
-                    self.hardware_fout = True
-                    self._alles_stop(f"Motortest stoppen mislukt: {fout}")
-                as_.vmax, as_.amax = grenzen
 
     # ============================================================
     # RIT: de Pi speelt zelf een vooraf berekende beweging af
@@ -1150,19 +1035,24 @@ class Machine:
 #
 #   Aanpassingen t.o.v. Simulator/js (gemarkeerd met "SAMENVATTING:"),
 #   zodat het vlot draait op de Pi:
-#     - simulation.js: audit() en workspace() worden niet berekend bij elk
-#       patroon. Die zijn alleen voor de validatiepagina (scheelt ~4 s).
+#     - validation.js: alleen drawingArea() zit erin. De andere controles zijn
+#       voor de validatiepagina (scheelt ~4 s per patroon).
+#     - renderers.js: alleen het papier; structuralEstimate.js en de
+#       montage- en onderdelentekeningen zitten er niet in.
 #     - simulation.js: HOME rekent in stappen van 0,01 s (zoals tekenen),
 #       niet 0,002 s. Het volledige HOME-pad wordt vooraf nog steeds gecontroleerd.
 #     - collisionDetection.js: de keten van elk onderdeel wordt één keer
 #       bepaald i.p.v. per paar. Zelfde resultaat, ~20 % sneller.
-#     - patterns.js: patroon 'eigen' (tabblad Eigen) met safeRPM(): de papier-
+#     - patterns.js: patroon 'eigen' (Zelf maken) met safeRPM(): de papier-
 #       snelheid wordt begrensd tot 70 % van alle motor- en pengrenzen.
-#     - patterns.js: testpatroon 'kruis' (tabblad Machine): 4 rechte lijnen van
+#     - patterns.js: woorden (en VIVES) met tekstTempo(): traag in bochten, sneller op
+#       vlotte stukken, i.p.v. één tempo voor het hele woord (~2,5x korter), met zachte
+#       overgangen tussen gas en rem. Instellen met WOORD bovenaan dit bestand.
+#     - patterns.js: testpatroon 'kruis' (knop Testkruis): 4 rechte lijnen van
 #       90 mm, 90° uit elkaar, om de echte machine na te meten.
 #
 #   Bestanden in deze samenvatting (in laadvolgorde):
-#     math.js, machineGeometry.js, kinematics.js, paperTransform.js, singularityAnalysis.js, collisionDetection.js, structuralEstimate.js, motorAnalysis.js, mechanics.js, validation.js, bubbleText.js, patterns.js, simulation.js, renderers.js
+#     math.js, machineGeometry.js, kinematics.js, paperTransform.js, singularityAnalysis.js, collisionDetection.js, motorAnalysis.js, mechanics.js, validation.js, bubbleText.js, patterns.js, simulation.js, renderers.js
 #
 # ############################################################
 
@@ -1187,9 +1077,7 @@ function segmentsDistance(a,b,c,d) {
  }
  return Math.min(pointSegment(a,c,d),pointSegment(b,c,d),pointSegment(c,a,b),pointSegment(d,a,b));
 }
-const gearPitchRadius=(teeth,module)=>teeth*module/2;
-const gearCenter=(motorTeeth,outputTeeth,module)=>gearPitchRadius(motorTeeth,module)+gearPitchRadius(outputTeeth,module);
-window.MotioMath={TAU,distance,cross,subtract,pointSegment,segmentsDistance,gearPitchRadius,gearCenter};
+window.MotioMath={TAU,distance,cross,subtract,pointSegment,segmentsDistance};
 })();
 
 // ---------- Simulator/js/machineGeometry.js ----------
@@ -1200,7 +1088,7 @@ const DEFAULT_CONFIG=Object.freeze({patternId:'flower5',wordText:'MOTIO',rpmA:.8
  pivotAx:280,pivotAy:180,pivotBx:160,pivotBy:100,paperX:150,paperY:280,paperRadius:105,paperMargin:10,paperThickness:6,paperMass:.45,
  stiffenerThickness:0,hubHeight:5,hubRadius:9.5,hubBoltRadius:6.35,armHardwareMass:.03,crankDensity:1240,loadReserve:1.1,
  motorStepAngle:1.8,motorCurrent:1.68,motorVoltage:2.8,motorHoldingTorque:.36,motorWidth:42.3,motorLength:38,motorShaftDiameter:5,motorMountPitch:31,
- motorSupplyVoltage:12,motorDriveCurrent:1.2,motorStepsPerFullStep:32,motorCurveConditionsConfirmed:0,motorRadialLimit:28,motorRadialReference:20,motorAxialLimit:10,
+ motorSupplyVoltage:12,motorDriveCurrent:1.2,motorStepsPerFullStep:8,motorCurveConditionsConfirmed:0,motorRadialLimit:28,motorRadialReference:20,motorAxialLimit:10,
  rodWidth:24,rodHeight:16,rodWall:3,materialE:1800,density:1240,crankWidth:24,crankHeight:6,rodZA:44,rodZB:65,crankZA:21,crankZB:30,
  baseX:0,baseY:0,baseWidth:358,baseHeight:404,baseThickness:6,bottomThickness:6,boxHeight:112,wallThickness:6,frameBraceX:8,paperZ:23,clearance:3,branch:-1,
  // Direct 1:1 drive: motor and output have the same speed and direction.
@@ -1369,114 +1257,6 @@ function bodies(g,pose,detail=true) {
  cyl('pen','PEN-TOOL','pen',pt.x,pt.y,(tip+penTop)/2,g.pen.radius,penTop-tip);
  return all;
 }
-// Shared exterior bounds for the isolated component view and compound BOM dimensions.
-function bounds(parts){
- const limits=parts.map(b=>{
-  const a=b.angle||0,beam=b.shape==='beam';
-  return {x:beam?(b.a.x+b.b.x)/2:b.x,y:beam?(b.a.y+b.b.y)/2:b.y,z:b.z,
-   w:beam?Math.abs(b.b.x-b.a.x)+b.w:b.axis==='x'?Math.abs(Math.cos(a))*b.h+Math.abs(Math.sin(a))*2*b.r:b.w||2*b.r,
-   l:beam?Math.abs(b.b.y-b.a.y)+b.w:b.axis==='x'?Math.abs(Math.sin(a))*b.h+Math.abs(Math.cos(a))*2*b.r:b.l||2*b.r,h:b.axis==='x'?2*b.r:b.h};
- });
- const result={};for(const [axis,size] of [['x','w'],['y','l'],['z','h']]){
-  const lo=Math.min(...limits.map(b=>b[axis]-b[size]/2)),hi=Math.max(...limits.map(b=>b[axis]+b[size]/2));result[axis]=(lo+hi)/2;result[size]=hi-lo;
- }return result;
-}
-// Small polygon cuts for visible drilled passages. No CSG dependency or thread model.
-// Planes use n·p <= d; subtracting a convex hole leaves convex drawable fragments.
-function clipPolygon(points,plane){
- const out=[],distance=p=>plane.x*p.x+plane.y*p.y+plane.z*p.z-plane.d;
- for(let i=0;i<points.length;i++){
-  const a=points[i],b=points[(i+1)%points.length],da=distance(a),db=distance(b),ina=da<=1e-8,inb=db<=1e-8;
-  if(ina)out.push(a);
-  if(ina!==inb){const t=da/(da-db);out.push({x:a.x+t*(b.x-a.x),y:a.y+t*(b.y-a.y),z:a.z+t*(b.z-a.z)});}
- }
- if(out.length<3)return [];
- const area={x:0,y:0,z:0};
- for(let i=0;i<out.length;i++){const a=out[i],b=out[(i+1)%out.length];area.x+=a.y*b.z-a.z*b.y;area.y+=a.z*b.x-a.x*b.z;area.z+=a.x*b.y-a.y*b.x;}
- return Math.hypot(area.x,area.y,area.z)>1e-7?out:[];
-}
-function subtractPolygon(points,planes){
- if(points.length<3)return [];
- if(planes.some(n=>points.every(p=>n.x*p.x+n.y*p.y+n.z*p.z>n.d-1e-8)))return [points];
- const pieces=[];let inside=points;
- for(const plane of planes){
-  if(inside.length<3)break;
-  const outside=clipPolygon(inside,{x:-plane.x,y:-plane.y,z:-plane.z,d:-plane.d});
-  if(outside.length>=3)pieces.push(outside);
-  inside=clipPolygon(inside,plane);
- }
- return pieces;
-}
-function prism(center,r,h,axis='z',angle=0,count=24){
- const n=axis==='x'?{x:Math.cos(angle),y:Math.sin(angle),z:0}:{x:0,y:0,z:1};
- const u=axis==='x'?{x:0,y:0,z:1}:{x:1,y:0,z:0},v=axis==='x'?{x:-Math.sin(angle),y:Math.cos(angle),z:0}:{x:0,y:1,z:0};
- const plane=(normal,offset)=>({...normal,d:normal.x*center.x+normal.y*center.y+normal.z*center.z+offset});
- const planes=[plane(n,h/2),plane({x:-n.x,y:-n.y,z:-n.z},h/2)];
- const point=(a,t)=>({x:center.x+n.x*t+r*(u.x*Math.cos(a)+v.x*Math.sin(a)),y:center.y+n.y*t+r*(u.y*Math.cos(a)+v.y*Math.sin(a)),z:center.z+n.z*t+r*(u.z*Math.cos(a)+v.z*Math.sin(a))});
- for(let i=0;i<count;i++){const a=(i+.5)*Math.PI*2/count;planes.push(plane({x:u.x*Math.cos(a)+v.x*Math.sin(a),y:u.y*Math.cos(a)+v.y*Math.sin(a),z:u.z*Math.cos(a)+v.z*Math.sin(a)},r*Math.cos(Math.PI/count)));}
- return {planes,point,count};
-}
-function surfaces(b){
- const faces=[],push=(points,shade=1)=>{if(points.length>=3)faces.push({points,shade});},lo=b.z-b.h/2,hi=b.z+b.h/2;
- const quad=(a,c,d,e,shade)=>push([a,c,d,e],shade),p=(x,y,z)=>({x,y,z});
- if(b.shape==='box'){
-  const x=b.x-b.w/2,X=b.x+b.w/2,y=b.y-b.l/2,Y=b.y+b.l/2;
-  quad(p(x,y,lo),p(X,y,lo),p(X,Y,lo),p(x,Y,lo),.55);quad(p(x,y,hi),p(X,y,hi),p(X,Y,hi),p(x,Y,hi));
-  quad(p(x,y,lo),p(X,y,lo),p(X,y,hi),p(x,y,hi),.72);quad(p(X,y,lo),p(X,Y,lo),p(X,Y,hi),p(X,y,hi),.82);
-  quad(p(X,Y,lo),p(x,Y,lo),p(x,Y,hi),p(X,Y,hi),.64);quad(p(x,Y,lo),p(x,y,lo),p(x,y,hi),p(x,Y,hi),.75);
- }else{
-  const count=b.segments||(b.r>100?72:b.r<=7?16:32),arc=b.arc||Math.PI*2;
-  if(b.inner){
-   for(let i=0;i<count;i++){
-    const a=i*arc/count,t=(i+1)*arc/count,pt=(angle,r,z)=>p(b.x+r*Math.cos(angle),b.y+r*Math.sin(angle),z);
-    quad(pt(a,b.r,hi),pt(t,b.r,hi),pt(t,b.inner,hi),pt(a,b.inner,hi));
-    quad(pt(a,b.r,lo),pt(t,b.r,lo),pt(t,b.inner,lo),pt(a,b.inner,lo),.6);
-    quad(pt(a,b.r,lo),pt(t,b.r,lo),pt(t,b.r,hi),pt(a,b.r,hi),.8);
-    quad(pt(a,b.inner,lo),pt(t,b.inner,lo),pt(t,b.inner,hi),pt(a,b.inner,hi),.5);
-   }
-   if(b.arc)for(const a of [0,arc])quad(p(b.x+b.r*Math.cos(a),b.y+b.r*Math.sin(a),lo),p(b.x+b.inner*Math.cos(a),b.y+b.inner*Math.sin(a),lo),p(b.x+b.inner*Math.cos(a),b.y+b.inner*Math.sin(a),hi),p(b.x+b.r*Math.cos(a),b.y+b.r*Math.sin(a),hi),.75);
-  }else{
-   const cuts=[lo,hi,...(b.flats||[]).flatMap(f=>[b.z+f.z-f.h/2,b.z+f.z+f.h/2])].filter(z=>z>=lo&&z<=hi).sort((a,c)=>a-c);
-   for(let band=1;band<cuts.length;band++){
-    const z0=cuts[band-1],z1=cuts[band];if(z1-z0<1e-8)continue;
-    let profile=Array.from({length:count},(_,i)=>p(b.x+b.r*Math.cos(i*Math.PI*2/count),b.y+b.r*Math.sin(i*Math.PI*2/count),z0));
-    for(const flat of b.flats||[])if(Math.abs((z0+z1)/2-b.z-flat.z)<flat.h/2)profile=clipPolygon(profile,{x:Math.cos(flat.angle),y:Math.sin(flat.angle),z:0,d:b.x*Math.cos(flat.angle)+b.y*Math.sin(flat.angle)+b.r-flat.depth});
-    const top=profile.map(pt=>({...pt,z:z1}));push(profile,.55);push(top);
-    for(let i=0;i<profile.length;i++)quad(profile[i],profile[(i+1)%profile.length],top[(i+1)%profile.length],top[i],.75);
-   }
-  }
- }
- if(!b.holes?.length&&!b.slots?.length)return faces;
- const holes=(b.holes||[]).map(h=>prism({x:b.x+(h.x||0),y:b.y+(h.y||0),z:b.z+(h.z||0)},h.r,h.h,h.axis,h.angle,h.segments||32));
- const host=b.shape==='box'?[
-  {x:1,y:0,z:0,d:b.x+b.w/2},{x:-1,y:0,z:0,d:-b.x+b.w/2},{x:0,y:1,z:0,d:b.y+b.l/2},{x:0,y:-1,z:0,d:-b.y+b.l/2},{x:0,y:0,z:1,d:hi},{x:0,y:0,z:-1,d:-lo}
- ]:prism(b,b.r,b.h,'z',0,b.segments||(b.r>100?72:b.r<=7?16:32)).planes;
- const bore=b.inner?prism(b,b.inner,b.h+2,'z',0,b.segments||(b.r>100?72:b.r<=7?16:32)).planes:null;
- const walls=[];
- for(const [index,hole] of holes.entries()){
-  const candidates=Array.from({length:hole.count},(_,i)=>[hole.point(i*Math.PI*2/hole.count,-b.holes[index].h/2),hole.point((i+1)*Math.PI*2/hole.count,-b.holes[index].h/2),hole.point((i+1)*Math.PI*2/hole.count,b.holes[index].h/2),hole.point(i*Math.PI*2/hole.count,b.holes[index].h/2)]);
-  for(const sign of [-1,1]){
-   const cap=Array.from({length:hole.count},(_,i)=>hole.point(i*Math.PI*2/hole.count,sign*b.holes[index].h/2)),center=cap.reduce((s,v)=>({x:s.x+v.x/hole.count,y:s.y+v.y/hole.count,z:s.z+v.z/hole.count}),{x:0,y:0,z:0});
-   if(host.every(n=>n.x*center.x+n.y*center.y+n.z*center.z<n.d-1e-5))candidates.push(cap);
-  }
-  for(let polygon of candidates){
-   for(const plane of host)polygon=clipPolygon(polygon,plane);
-   let pieces=bore?subtractPolygon(polygon,bore):[polygon];
-   for(const [j,other] of holes.entries())if(j!==index)pieces=pieces.flatMap(f=>subtractPolygon(f,other.planes));
-   walls.push(...pieces.filter(f=>f.length>=3).map(points=>({points,shade:.42})));
-  }
- }
- let result=faces;
- for(const hole of holes)result=result.flatMap(f=>subtractPolygon(f.points,hole.planes).map(points=>({points,shade:f.shade})));
- let visible=[...result,...walls];
- for(const slot of b.slots||[]){
-  const a=slot.angle||0,c=Math.cos(a),s=Math.sin(a),cx=b.x+slot.x,cy=b.y+slot.y;
-  const planes=[{x:c,y:s,z:0,d:c*cx+s*cy+slot.w/2},{x:-c,y:-s,z:0,d:-c*cx-s*cy+slot.w/2},{x:-s,y:c,z:0,d:-s*cx+c*cy+slot.l/2},{x:s,y:-c,z:0,d:s*cx-c*cy+slot.l/2}];
-  if(slot.h)planes.push({x:0,y:0,z:1,d:b.z+(slot.z||0)+slot.h/2},{x:0,y:0,z:-1,d:-b.z-(slot.z||0)+slot.h/2});
-  visible=visible.flatMap(f=>subtractPolygon(f.points,planes).map(points=>({points,shade:f.shade})));
- }
- return visible;
-}
 function mountingFit(g){
  const issues=[],engagement=g.mounting.threadEngagement;
  if(engagement<3||engagement>g.motor.holeDepth-.3)issues.push('M3-motorbout heeft onvoldoende draad of bodemt in motor');
@@ -1494,7 +1274,7 @@ function mountingFit(g){
  }
  return {state:issues.length?'FAIL':'PASS',issues,threadEngagement:engagement,minimumShaft:23,maximumShaft:25};
 }
-window.MotioGeometry={DEFAULT_CONFIG,normalize,build,bodies,bounds,surfaces,clipPolygon,mountingFit};
+window.MotioGeometry={DEFAULT_CONFIG,normalize,build,bodies,mountingFit};
 })();
 
 // ---------- Simulator/js/kinematics.js ----------
@@ -1551,9 +1331,8 @@ window.MotioKinematics={solve,inverse,branchChange};
 'use strict';
 // Paper coordinates have their origin at the spindle. +Y down, positive rotation clockwise.
 function machineToPaper(p,theta,g){const x=p.x-g.paper.x,y=p.y-g.paper.y,c=Math.cos(theta),s=Math.sin(theta);return {x:c*x+s*y,y:-s*x+c*y};}
-function paperToMachine(p,theta,g){const c=Math.cos(theta),s=Math.sin(theta);return {x:g.paper.x+c*p.x-s*p.y,y:g.paper.y+s*p.x+c*p.y};}
 function inside(p,g,margin=0){return Number.isFinite(p?.x)&&Number.isFinite(p?.y)&&Math.hypot(p.x,p.y)<=g.paper.radius-margin+1e-9;}
-window.MotioPaper={machineToPaper,paperToMachine,inside};
+window.MotioPaper={machineToPaper,inside};
 })();
 
 // ---------- Simulator/js/singularityAnalysis.js ----------
@@ -1647,28 +1426,6 @@ function analyze(g,pose,motionBounds=null) {
  return {minimum,minima,closest,violations,state:violations.some(v=>v.gap<0)?'COLLISION':violations.length?'CAUTION':'CLEAR',model:'Conservatieve 2.5D-enveloppen, inclusief krukboutkoppen en elleboogborgingen. Alleen eigen scharnieren, kruk-naafverbinding en motorflenscontact uitgezonderd. Asdoorvoeren en montagepaden apart gecontroleerd.'};
 }
 window.MotioCollision={analyze,gap};
-})();
-
-// ---------- Simulator/js/structuralEstimate.js ----------
-(function () {
-'use strict';
-function analyze(g,p) {
- if(!p.valid)return {state:'NOT CALCULATED'};
- const armForce=g.dragForce/Math.max(p.sin,1e-12),arms={};
- for(const key of ['A','B']) {
-  const L=g['length'+key],mass=g.tubeArea*L*1e-9*g.density;
-  // Cantilever surrogate: ALL pen normal force on each arm + uniform own weight.
-  const vertical=g.verticalForce*L**3/(3*g.materialE*g.tubeI)+mass*9.80665*L**3/(8*g.materialE*g.tubeI);
-  const axial=armForce*L/(g.materialE*g.tubeArea);
-  arms[key]={vertical,axial,mass,force:armForce,buckling:Math.PI**2*g.materialE*Math.min(g.tubeI,g.tubeIxy)/L**2};
- }
- // Worst signed rod extensions, propagated through the two unit-length constraints.
- const det=p.ua.x*p.ub.y-p.ua.y*p.ub.x;let errorXY=0;
- for(const sa of [-1,1])for(const sb of [-1,1])errorXY=Math.max(errorXY,Math.hypot((p.ub.y*arms.A.axial*sa-p.ua.y*arms.B.axial*sb)/det,(-p.ub.x*arms.A.axial*sa+p.ua.x*arms.B.axial*sb)/det));
- return {state:'ESTIMATE',material:g.material,printValidated:false,arms,errorXY,verticalEnvelope:Math.max(arms.A.vertical,arms.B.vertical),totalPositionError:null,
-  assumptions:'Isotrope PLA-schatting voor een volledig gevulde kokerwand; geen bewijs voor een specifieke print. Laaghechting, kruip, verbindingen, lagerpassingen en asbuiging niet bewezen. Kokerbuiging in Z en axiale rek in XY zijn alleen rekenindicaties.'};
-}
-window.MotioStructure={analyze};
 })();
 
 // ---------- Simulator/js/motorAnalysis.js ----------
@@ -1779,31 +1536,15 @@ function inspect(config,q) {
  for(const [key,a] of Object.entries(shaftLoads.axes))if(!a.withinEstimate)issues.push('Geschatte motoraslast '+key+' boven 10 N / 28 N op 20 mm');
  return {...pose,singularity,collision,mounting,shaftLoads,safe:!issues.length,issues,clearance:collision.minimum,force:g.dragForce/pose.sin};
 }
-window.MotioMechanics={DEFAULT_CONFIG,solve,inverse,inspect,audit:(config,resolution=36)=>window.MotioValidation.audit(config,resolution)};
+window.MotioMechanics={DEFAULT_CONFIG,solve,inverse,inspect};
 })();
 
 // ---------- Simulator/js/validation.js ----------
 (function () {
 'use strict';
-const {TAU,distance}=window.MotioMath;
+const {distance}=window.MotioMath;
 const {build}=window.MotioGeometry;
 const {inverse}=window.MotioKinematics;
-function workspace(config) {
- const g=build(config),step=g.workspaceStep,cells=[];let reachable=0,comfortable=0;
- for(let x=g.paper.x-g.paper.radius+step/2;x<g.paper.x+g.paper.radius;x+=step)for(let y=g.paper.y-g.paper.radius+step/2;y<g.paper.y+g.paper.radius;y+=step) {
-  if(Math.hypot(x-g.paper.x,y-g.paper.y)>g.paper.radius)continue;
-  let state='UNREACHABLE',condition=null,clearance=null,best=-1;
-  const ik=inverse(config,{x,y});
-  if(ik.valid){reachable++;state='CRITICAL';
-   for(const p of ik.solutions){const s=window.MotioSingularity.analyze(p,g),c=window.MotioCollision.analyze(g,p),rank=c.minimum<0||s.state==='CRITICAL'?0:c.minimum<g.clearance||s.state==='CAUTION'?1:2;
-    if(rank>best){best=rank;state=['CRITICAL','CAUTION','SAFE'][rank];condition=s.condition;clearance=c.minimum;}
-   }
-   if(state==='SAFE')comfortable++;
-  }
-  cells.push({x,y,state,condition,clearance});
- }
- return {step,cells,reachable,comfortable,scope:'Discrete cell centres; any working branch within fixed assembly branch. No continuous-path proof.'};
-}
 // Reachability is radial when paper rotation is independent: a continuous safe
 // machine-space route from radius 0 to R, plus unrestricted C rotation, covers
 // every point of the paper disk. The small intervals below are proved with
@@ -1855,82 +1596,7 @@ function drawingArea(config) {
  result.reachState=result.singularState=result.collisionState='PASS';result.proven=true;
  return result;
 }
-function audit(config,resolution=36) {
- const g=build(config);let failures=0,critical=0,minSin=1,minClearance=Infinity,minGamma=180,maxGamma=0,minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity,firstIssue='';
- for(let a=0;a<resolution;a++)for(let b=0;b<resolution;b++) {
-  const p=window.MotioMechanics.inspect(config,{A:a*TAU/resolution,B:b*TAU/resolution,C:0});
-  if(!p.safe){failures++;firstIssue ||= p.issues[0];}if(!p.valid)continue;
-  if(p.singularity.state==='CRITICAL')critical++;
-  minSin=Math.min(minSin,p.sin);minClearance=Math.min(minClearance,p.clearance);minGamma=Math.min(minGamma,p.gamma);maxGamma=Math.max(maxGamma,p.gamma);
-  minX=Math.min(minX,p.pen.x);maxX=Math.max(maxX,p.pen.x);minY=Math.min(minY,p.pen.y);maxY=Math.max(maxY,p.pen.y);
- }
- const d=distance(g.A.pivot,g.B.pivot),r=config.radiusA+config.radiusB,l=config.lengthA,m=config.lengthB,dmin=Math.max(0,d-r),dmax=d+r,closureAll=dmin>Math.abs(l-m)&&dmax<l+m;
- const sinBound=closureAll?Math.min(...[dmin,dmax].map(v=>Math.sqrt(Math.max(0,1-((l*l+m*m-v*v)/(2*l*m))**2)))):0;
- return {samples:resolution**2,failures,critical,firstIssue,minSin,minClearance,minGamma,maxGamma,minX,maxX,minY,maxY,closureAll,sinBound};
-}
-// Independent phase samples are a sweep; the second stage is a continuous ramp/reversal profile.
-class EngineeringTest {
- constructor(config){this.config=config;this.g=build(config);this.resolution=config.testResolution;this.index=0;this.trajectoryIndex=0;this.duration=20;this.dt=.01;this.total=this.resolution**2+Math.round(this.duration/this.dt);this.running=true;this.previous=null;this.q={A:config.phaseA*Math.PI/180,B:config.phaseB*Math.PI/180,C:config.phaseC*Math.PI/180};this.v={A:0,B:0,C:0};this.preview=null;this.report={scope:'Discrete phase sweep + 20 s ramp/reversal stress profile; no continuous global certification',samples:0,invalid:0,collisions:0,critical:0,cautions:0,workingChanges:0,assemblyChanges:0,minClearance:Infinity,minima:{arm:Infinity,frame:Infinity,holder:Infinity,platform:Infinity,drive:Infinity},maxRPM:0,maxSpeed:0,maxAcceleration:0,maxDeflection:0,maxElasticXY:0,maxTorque:{A:0,B:0,C:0},minSafety:{A:Infinity,B:Infinity,C:Infinity},curveMissing:false,missingCurve:{A:false,B:false,C:false},worst:[],complete:false};}
- cancel(){this.running=false;this.report.cancelled=true;}
- step(budget=25) {
-  const end=performance.now()+budget;
-  while(this.running&&performance.now()<end) {
-   let q,v={A:0,B:0,C:0},alpha={A:0,B:0,C:0},continuous=false;
-   if(this.index<this.resolution**2){const a=Math.floor(this.index/this.resolution),b=this.index%this.resolution;q={A:a*TAU/this.resolution,B:b*TAU/this.resolution,C:this.index*TAU/(this.resolution**2-1)};this.index++;}
-   else {
-    if(this.trajectoryIndex>=this.duration/this.dt){this.running=false;this.report.complete=true;break;}
-    continuous=true;const t=this.trajectoryIndex*this.dt;q={...this.q};
-    for(const key of ['A','B','C']) {
-     const max=(key==='C'?this.g.maxPaperRPM:this.g.maxRPM)*TAU/60,acc=key==='C'?this.g.paperAcceleration:this.g.acceleration,target=(t<10?1:-1)*max*(key==='B'?-.83:1);
-     v[key]=this.v[key]+Math.max(-acc*this.dt,Math.min(acc*this.dt,target-this.v[key]));alpha[key]=(v[key]-this.v[key])/this.dt;q[key]+=(v[key]+this.v[key])/2*this.dt;
-    }
-    this.q=q;this.v=v;this.trajectoryIndex++;
-   }
-   this.sample(q,v,alpha,continuous);
-  }
-  return this.report;
- }
- sample(q,v,alpha,continuous) {
-  const g=this.g,r=this.report,p=window.MotioMechanics.inspect(this.config,q);r.samples++;this.preview={pose:p,q,geometry:g,config:this.config,trace:[]};
-  if(!p.valid){r.invalid++;if(continuous)this.previous=null;return;}
-  const s=p.singularity,c=p.collision;
-  if(s.state==='CRITICAL')r.critical++;if(s.state==='CAUTION')r.cautions++;if(c.minimum<0)r.collisions++;
-  if(c.minimum<r.minClearance){r.minClearance=c.minimum;r.closest=c.closest;}
-  for(const k of Object.keys(r.minima))r.minima[k]=Math.min(r.minima[k],c.minima[k]);
-  if(r.worst.length<12&&(s.state==='CRITICAL'||c.minimum<g.clearance))r.worst.push({q:{...q},machine:p.pen,condition:s.condition,clearance:c.minimum,pair:c.closest});
-  const structure=window.MotioStructure.analyze(g,p);r.maxDeflection=Math.max(r.maxDeflection,structure.verticalEnvelope);r.maxElasticXY=Math.max(r.maxElasticXY,structure.errorXY);
-  // The phase sweep detects forbidden poses; they cannot be requested drawing
-  // loads. Analyse motor duty only where the simulator permits physical drawing.
-  if(!continuous||!p.safe||!window.MotioPaper.inside(window.MotioPaper.machineToPaper(p.pen,q.C,g),g,g.paper.margin)){if(continuous)this.previous=null;return;}
-  const pv={x:p.J.ax*v.A+p.J.bx*v.B,y:p.J.ay*v.A+p.J.by*v.B},speed=Math.hypot(pv.x,pv.y);
-  r.maxSpeed=Math.max(r.maxSpeed,speed);
-  if(this.previous){r.maxAcceleration=Math.max(r.maxAcceleration,distance(pv,this.previous.pv)/this.dt);const change=window.MotioKinematics.branchChange(this.previous.pose,p);r.workingChanges+=Number(change.working);r.assemblyChanges+=Number(change.assembly);}
-  this.previous={pose:p,pv};
-  const motor=window.MotioMotor.analyze(g,p,v,alpha);
-  for(const key of ['A','B','C']) {
-   r.maxRPM=Math.max(r.maxRPM,Math.abs(v[key]*g[key].ratio*60/TAU));
-   if(motor[key]){r.maxTorque[key]=Math.max(r.maxTorque[key],motor[key].required);if(motor[key].safetyFactor===null||!motor[key].qualified){r.curveMissing=true;r.missingCurve[key]=true;}else r.minSafety[key]=Math.min(r.minSafety[key],motor[key].safetyFactor);}else {r.curveMissing=true;r.missingCurve[key]=true;}
-  }
- }
- get progress(){return (this.index+this.trajectoryIndex)/this.total;}
-}
-function rows(sim,test) {
- const g=sim.geometry,a=sim.audit,area=sim.drawingArea,r=test?.report,complete=r?.complete;
- const result=[],add=(name,state,value,evidence)=>result.push({name,state,value,evidence});
- add('Volledige veilige tekencirkel bereikbaar',area.reachState,area.proven?'Ø'+(2*g.paper.safeRadius)+' mm via pen + papierrotatie':area.reason||'Bereik nog niet bewezen',area.scope);
- add('Mechanische botsingen',area.collisionState,area.proven?'Geen op de bewezen tekenroute':area.reason||'Tekenroute nog niet vrijgegeven','Continue envelopcontrole van de radiale route, inclusief lage krukken, naafbouten en plateau. Andere onveilige motorstanden worden tijdens de simulatie geblokkeerd.');
- add('Problematische singulariteiten',area.singularState,area.proven?'Geen op de bewezen tekenroute':area.reason||'Route nog niet bewezen','Zowel seriële als parallelle marges zijn over volledige route-intervallen begrensd; alle willekeurige krukstanden zijn niet vrijgegeven.');
- const overload=complete&&Object.values(r.minSafety).some(v=>Number.isFinite(v)&&v<1),motorState=overload?'FAIL':'NIET BEWEZEN';
- add('Motoren kunnen de beweging aan',motorState,overload?'Gevraagd koppel te hoog':'Driver en belastingen bevestigen','SY42STH38-1684A: afgelezen koppelcurve geldt voor 24 V, 1,68 A, halfstep en 30–750 RPM. Directe aandrijving gebruikt standaard 1/32 microstepping en blijft onder 30 RPM; de halfstepcurve bewijst dit niet. Houdkoppel 0,36 Nm bewijst geen dynamische capaciteit; belasting, wrijving en inertie zijn ontwerpschattingen.');
- const fitFail=area.proven&&area.minClearanceBound<g.clearance;
- add('Belangrijkste mechanische spelingen',fitFail?'FAIL':'NIET BEWEZEN',area.proven?'Modelvrijloop ≥ '+area.minClearanceBound.toFixed(1)+' mm; passing nog testen':'Vrijloop nog niet bewezen','Het model gebruikt '+g.clearance+' mm minimale vrijloop. Lagerpassing, naafklemming, fabricagetoleranties en papierloop moeten aan het prototype worden gecontroleerd.');
- add('Constructiesterkte PLA en MDF','NIET BEWEZEN',g.material.name+' · MDF-platen '+g.base.thickness+'/'+g.box.wall+'/'+g.paper.thickness+' mm (dek/wand/plateau)','Isotrope rekenschatting voor de PLA-kokerarmen: E '+g.materialE+' MPa, ρ '+g.density+' kg/m³. Doorbuiging van MDF, boutdruk en houtverbindingen zijn niet berekend. Printoriëntatie, kruip, passing en de stijfheid van de gemonteerde MDF-box moeten fysiek worden getest; geometrische vrijloop bewijst de constructiesterkte niet.');
- const fit=window.MotioGeometry.mountingFit(g),loads=window.MotioMotor.shaftLoads(g,sim.pose);
- add('Rechtstreekse flensmontage',fit.state,fit.issues.join('; ')||'M3-draad '+fit.threadEngagement.toFixed(1)+' mm; Pololu-naven volledig 5 mm op minimumas 23 mm','Ø22,5-doorvoeren; motorflenzen rechtstreeks tegen MDF; een 6 mm MDF-dek met twee 6 mm MDF-ribben. Montagevolgorde en aslengtes geometrisch gecontroleerd.');
- add('Motoraslasten (voorlopige schatting)',loads.state==='LIMIT EXCEEDED'?'FAIL':'NIET BEWEZEN',Object.entries(loads.axes).map(([k,a])=>k+': ax '+a.axialDesign.toFixed(1)+' N; rad.eq '+a.radialDesign.toFixed(1)+' N').join(' · '),loads.assumptions+' Inclusief '+Math.round((g.loadReserve-1)*100)+'% toeslag. Grenzen 10 N / 28 N. Geldt voor huidige stand; export bevat volledige bewegingscontrole.');
- return result;
-}
-window.MotioValidation={workspace,drawingArea,audit,EngineeringTest,rows};
+window.MotioValidation={drawingArea};
 })();
 
 // ---------- Simulator/js/bubbleText.js ----------
@@ -2050,7 +1716,7 @@ function textPoint(phase,g,p=get(g.patternId)) {
  }
  return {x:value[0]*scale,y:value[1]*scale,dx:derivative[0]*scale,dy:derivative[1]*scale};
 }
-// SAMENVATTING: 'eigen' = een eigen ontwerp uit het tabblad Eigen (zelfde soort profiel als de patronen).
+// SAMENVATTING: 'eigen' = een eigen ontwerp uit Zelf maken (zelfde soort profiel als de patronen).
 let eigen=null;
 function setEigen(o){eigen=Object.freeze({id:'eigen',name:'Eigen ontwerp',detail:'Zelf ingesteld',...o});return eigen;}
 // SAMENVATTING: testpatroon 'kruis' om de echte machine te controleren. Het papier staat
@@ -2074,36 +1740,69 @@ function radius(p,phase,g) {
  return {value:p.min*R+span*(1+Math.cos(p.frequency*phase))/2,derivative:-span*p.frequency*Math.sin(p.frequency*phase)/2};
 }
 function point(g,r) {const a=g.reachAngle*Math.PI/180;return {x:g.paper.x+r*Math.cos(a),y:g.paper.y+r*Math.sin(a)};}
-function textRPM(config,p,g) {
- // Check the actual word once before drawing. Short letters can require faster
- // paper reversals than long words. Include BOTH path curvature and the
- // three-second start/resume ramp in the 70% acceleration budget.
- const count=(textPath(g,p).length-1)*64,a=g.reachAngle*Math.PI/180;
- let previous=null,last=null,limit=Infinity;
- for(let i=0;i<=count;i++){
-  const phase=TAU*i/count,next=pose(config,p,phase,previous);
-  if(!next.valid)throw Error('Woord niet bereikbaar met deze geometrie.');
-  previous=next.pose;
-  const v=next.r.derivative,px=Math.cos(a)*v,py=Math.sin(a)*v,J=next.pose.J,det=J.ax*J.by-J.ay*J.bx;
-  const w={A:(J.by*px-J.bx*py)/det,B:(J.ax*py-J.ay*px)/det,C:next.paperDerivative,pen:v};
-  for(const key of ['A','B','C','pen']){
-   const speedLimit=key==='pen'?g.maxPenSpeed:(key==='C'?g.maxPaperRPM:g.maxRPM)*TAU/60;
-   const accelerationLimit=key==='pen'?g.maxPenAcceleration:key==='C'?g.paperAcceleration:g.acceleration;
-   if(w[key])limit=Math.min(limit,.7*speedLimit/Math.abs(w[key]));
-   if(last){
-    const derivative=Math.abs(w[key]-last[key])*count/TAU;
-    const ramp=Math.max(Math.abs(w[key]),Math.abs(last[key]))/3,budget=.7*accelerationLimit;
-    const bound=derivative?2*budget/(ramp+Math.sqrt(ramp*ramp+4*derivative*budget)):ramp?budget/ramp:Infinity;
-    limit=Math.min(limit,bound);
-   }
-  }
-  last=w;
+// SAMENVATTING: woorden krijgen een tempo dat onderweg verandert: traag in een scherpe bocht,
+// sneller op de vlotte stukken. (Origineel: één tempo voor het hele woord, bepaald door de
+// scherpste bocht.) Dat gebeurt in twee stappen:
+//   1. het snelste tempo dat binnen 'versnelling' (deel van de motorgrens) en 'pen' blijft;
+//   2. de beweging uitsmeren over 'vloeiend' seconden, zodat gas en rem zacht in elkaar
+//      overgaan. Zonder stap 2 springt de motor van vol gas naar vol remmen en schokt hij.
+// Stap 2 rondt de letters een fractie af (minder dan 0,3 mm).
+const WOORD={versnelling:.35,vloeiend:.4,pen:40},TABEL_DT=.01,tempoCache=new WeakMap();
+function tekstTempo(config,p) {
+ if(tempoCache.has(config))return tempoCache.get(config);
+ const g=window.MotioGeometry.build(config),n=(textPath(g,p).length-1)*16,h=TAU/n,a=g.reachAngle*Math.PI/180;
+ const V=[g.maxRPM*TAU/60*.7,g.maxRPM*TAU/60*.7,g.maxPaperRPM*TAU/60*.7,Math.min(g.maxPenSpeed*.7,WOORD.pen)];
+ const A=[g.acceleration,g.acceleration,g.paperAcceleration,g.maxPenAcceleration].map(x=>x*Math.min(.7,WOORD.versnelling));
+ // w = hoeveel A, B, C en de pen bewegen per stukje woord; dw = hoe snel dat verandert (bochten)
+ const w=[],straal=[],hoek=[],graad=Math.PI/180;
+ let vorig=window.MotioKinematics.solve(config,{A:config.phaseA*graad,B:config.phaseB*graad,C:config.phaseC*graad});
+ for(let i=0;i<=n;i++){
+  const nu=pose(config,p,h*i,vorig);if(!nu.valid)throw Error('Woord niet bereikbaar met deze geometrie.');
+  vorig=nu.pose;
+  const v=nu.r.derivative,px=Math.cos(a)*v,py=Math.sin(a)*v,J=nu.pose.J,det=J.ax*J.by-J.ay*J.bx;
+  w.push([(J.by*px-J.bx*py)/det,(J.ax*py-J.ay*px)/det,nu.paperDerivative,Math.hypot(v,nu.r.value*nu.paperDerivative)]);
+  straal.push(nu.r.value);hoek.push(nu.paperDelta);
  }
- const pace=(textPath(g,p).length-1)/(word.length-1);
- return limit*60/TAU*pace;
+ const dw=w.map((b,i)=>b.map((x,j)=>Math.max(Math.abs(x-w[Math.max(0,i-1)][j]),Math.abs(w[Math.min(n,i+1)][j]-x))/h));
+ // x = tempo²: eerst het hoogste tempo per punt, dan vooruit (optrekken) en achteruit (afremmen)
+ const x=w.map((b,i)=>Math.min(...b.map((q,j)=>Math.min(q?(V[j]/q)**2:Infinity,dw[i][j]?A[j]/dw[i][j]:Infinity))));
+ const ruimte=i=>Math.min(...w[i].map((q,j)=>Math.max(0,A[j]-dw[i][j]*x[i])/(Math.abs(q)+3*dw[i][j]*h+1e-9)));
+ x[0]=x[n]=0;
+ for(let i=1;i<=n;i++)x[i]=Math.min(x[i],x[i-1]+2*h*ruimte(i-1));
+ for(let i=n-1;i>=0;i--)x[i]=Math.min(x[i],x[i+1]+2*h*ruimte(i+1));
+ const tempo=x.map(Math.sqrt),tijd=[0];
+ for(let i=0;i<n;i++)tijd.push(tijd[i]+2*h/(tempo[i]+tempo[i+1]));
+ if(!Number.isFinite(tijd[n]))throw Error('Geen veilig tempo gevonden voor dit woord.');
+ // Penstraal en papierhoek om de 10 ms, daarna twee keer uitgesmeerd over 'vloeiend'/2
+ const r=[],c=[],fase=[],m=Math.ceil(tijd[n]/TABEL_DT);
+ for(let k=0,i=0;k<=m;k++){
+  const t=Math.min(tijd[n],k*TABEL_DT);while(i<n-1&&tijd[i+1]<=t)i++;
+  const d=t-tijd[i],f=Math.min(1,(tempo[i]*d+(tempo[i+1]-tempo[i])/(tijd[i+1]-tijd[i])*d*d/2)/h);
+  r.push(straal[i]+(straal[i+1]-straal[i])*f);c.push(hoek[i]+(hoek[i+1]-hoek[i])*f);fase.push((i+f)*h);
+ }
+ const L=Math.max(1,Math.round(WOORD.vloeiend/TABEL_DT/2));
+ const smeer=y=>{const u=[];let som=y[0]*L;
+  for(let k=0;k<y.length+L-1;k++){som+=y[Math.min(k,y.length-1)]-y[Math.max(0,k-L)];u.push(som/L);}return u;};
+ const vlot=[r,c,fase].map(y=>smeer(smeer(y)));
+ const resultaat={r:vlot[0],c:vlot[1],fase:vlot[2],duur:(vlot[0].length-1)*TABEL_DT};
+ tempoCache.set(config,resultaat);return resultaat;
 }
-// SAMENVATTING: hoogste veilige papiersnelheid voor een eigen ontwerp. Zelfde methode als
-// textRPM: 70 % van de snelheids- en versnellingsgrenzen van A, B, C en de pen.
+// Stand van een patroon op tijdstip t: de uitkomst van pose() plus tempo, klaar en de snelheden
+// dr (pen, mm/s) en dc (papier, rad/s).
+function stand(config,p,t,previous) {
+ if(!isText(p)){
+  const tijd=timing(config,p,t),nu=pose(config,p,tijd.phase,previous);
+  return nu.valid?{...nu,phase:tijd.phase,complete:tijd.complete,dr:nu.r.derivative*tijd.speed,dc:nu.paperDerivative*tijd.speed}:nu;
+ }
+ const g=window.MotioGeometry.build(config),T=tekstTempo(config,p),u=Math.max(0,Math.min(T.duur,t))/TABEL_DT;
+ const i=Math.min(T.r.length-2,Math.floor(u)),f=u-i,tussen=y=>y[i]+(y[i+1]-y[i])*f,klaar=t>=T.duur;
+ const paperDelta=tussen(T.c),ik=window.MotioKinematics.inverse(config,point(g,tussen(T.r)),previous,true);
+ if(!ik.valid)return {valid:false,reason:ik.reason};
+ return {valid:true,q:{...ik.q,C:config.phaseC*Math.PI/180+paperDelta},pose:ik.pose,paperDelta,phase:klaar?TAU:tussen(T.fase),
+  complete:klaar,dr:klaar?0:(T.r[i+1]-T.r[i])/TABEL_DT,dc:klaar?0:(T.c[i+1]-T.c[i])/TABEL_DT};
+}
+// SAMENVATTING: hoogste veilige papiersnelheid voor een eigen ontwerp: 70 % van de snelheids-
+// en versnellingsgrenzen van A, B, C en de pen.
 function safeRPM(config,p,g) {
  const count=Math.ceil(256*p.turns*Math.max(1,p.frequency||1)),a=g.reachAngle*Math.PI/180,span=TAU*p.turns;
  let previous=null,last=null,limit=Infinity;
@@ -2138,9 +1837,10 @@ function prepare(config) {
  const phaseC=start?g.reachAngle-Math.atan2(start.y,start.x)*180/Math.PI:config.phaseC;
  // Elk patroon begrenzen vóór de beweging, inclusief VIVES en standaardrozetten.
  // De vorm blijft gelijk: alleen de profielklok wordt langzamer.
- const grens=isText(p)?textRPM(config,p,g):safeRPM(config,p,g);
- const rpmC=Math.sign(config.rpmC)*Math.min(Math.abs(config.rpmC),grens);
- return window.MotioGeometry.normalize({...config,rpmC,phaseA:ik.q.A*180/Math.PI,phaseB:ik.q.B*180/Math.PI,phaseC});
+ const rpmC=isText(p)?config.rpmC:Math.sign(config.rpmC)*Math.min(Math.abs(config.rpmC),safeRPM(config,p,g));
+ const klaar=window.MotioGeometry.normalize({...config,rpmC,phaseA:ik.q.A*180/Math.PI,phaseB:ik.q.B*180/Math.PI,phaseC});
+ if(isText(p))tekstTempo(klaar,p);              // woorden: tempo per stukje (zie tekstTempo)
+ return klaar;
 }
 function pose(config,p,phase,previous) {
  const g=window.MotioGeometry.build(config),r=radius(p,phase,g),ik=window.MotioKinematics.inverse(config,point(g,r.value),previous,true);
@@ -2179,22 +1879,21 @@ function svg(g,points,name) {
  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+[-R-4,-R-4,2*R+8,2*R+8].join(' ')+'" role="img" aria-label="Voorbeeld '+name+'"><circle r="'+R+'" fill="#f4f0e7"/><circle r="'+g.paper.safeRadius+'" fill="none" stroke="#b5a284" stroke-dasharray="3 5"/><path d="'+path+'" fill="none" stroke="#233b50" stroke-width="1.2"/></svg>';
 }
 function timing(config,p,t) {
- // Keep roughly the same time per curve segment as VIVES for short/long words.
- const pace=p.id==='word'?(textPath(window.MotioGeometry.build(config),p).length-1)/(word.length-1):1;
- const speed=Math.abs(config.rpmC)*TAU/60/pace,limit=TAU*p.turns,ramp=Math.max(3,speed/config.paperAcceleration),duration=limit/speed+ramp;
+ if(isText(p)){const duration=tekstTempo(config,p).duur;return {duration,complete:t>=duration};}   // SAMENVATTING: zie stand()
+ const speed=Math.abs(config.rpmC)*TAU/60,limit=TAU*p.turns,ramp=Math.max(3,speed/config.paperAcceleration),duration=limit/speed+ramp;
  if(t>=duration)return {phase:limit,speed:0,duration,complete:true};
  if(t<ramp)return {phase:speed*t*t/(2*ramp),speed:speed*t/ramp,duration};
  if(t<=duration-ramp)return {phase:speed*(t-ramp/2),speed,duration};
  const remaining=duration-t;return {phase:limit-speed*remaining*remaining/(2*ramp),speed:speed*remaining/ramp,duration};
 }
-window.MotioPatterns={list,get,isText,motion,radius,point,textPoint,prepare,pose,preview,svg,timing,setEigen};
+window.MotioPatterns={list,get,isText,motion,radius,point,textPoint,prepare,pose,stand,preview,svg,timing,setEigen,WOORD};
 })();
 
 // ---------- Simulator/js/simulation.js ----------
 (function () {
 'use strict';
 const {TAU,distance}=window.MotioMath;
-const {DEFAULT_CONFIG,inspect,audit}=window.MotioMechanics;
+const {DEFAULT_CONFIG,inspect}=window.MotioMechanics;
 const approach=(value,target,step)=>value+Math.max(-step,Math.min(step,target-value));
 class Simulation {
  constructor(config=DEFAULT_CONFIG) {
@@ -2207,8 +1906,7 @@ class Simulation {
   this.config=next;this.geometry=geometry;this.pattern=pattern;
   this.patternPreview=pattern?window.MotioPatterns.preview(next,pattern):[];
   this.showPreview=this.showPreview??true;
-  // SAMENVATTING: audit() en workspace() weggelaten, alleen nodig voor de validatiepagina.
-  this.audit=null;this.workspace=null;this.drawingArea=drawingArea;this.reset();
+  this.drawingArea=drawingArea;this.reset(); // SAMENVATTING: audit() en workspace() weggelaten (validatiepagina)
  }
  reset() {
   this.running=false;this.stopping=false;this.afterStopHome=false;this.homing=false;this.homed=false;this.time=0;this.penSpeed=0;this.penAcceleration=0;this.fault='';this.trace=[];this.strokeBreak=true;this.branchEvents=[];this.angularAcceleration={A:0,B:0,C:0};
@@ -2328,16 +2026,15 @@ class Simulation {
   // jump in position. The physical pen remains down throughout.
   const rate=approach(this.patternClockRate,this.stopping?0:1,(window.MotioPatterns.isText(this.pattern)?.25:.5)*dt);
   const t=this.patternTime+(this.patternClockRate+rate)*dt/2;
-  const profile=window.MotioPatterns.timing(this.config,this.pattern,t);
-  const next=window.MotioPatterns.pose(this.config,this.pattern,profile.phase,this.pose);
+  const next=window.MotioPatterns.stand(this.config,this.pattern,t,this.pose); // SAMENVATTING
   if(!next.valid){this.trip('Patroonstand onbereikbaar: '+next.reason);return;}
   next.q.C=this.patternCOrigin+next.paperDelta;
-  const angle=this.geometry.reachAngle*Math.PI/180,speed=next.r.derivative*profile.speed*rate;
+  const angle=this.geometry.reachAngle*Math.PI/180,speed=next.dr*rate;
   const px=Math.cos(angle)*speed,py=Math.sin(angle)*speed,J=next.pose.J,det=J.ax*J.by-J.ay*J.bx;
-  const velocity={A:(J.by*px-J.bx*py)/det,B:(J.ax*py-J.ay*px)/det,C:next.paperDerivative*profile.speed*rate};
+  const velocity={A:(J.by*px-J.bx*py)/det,B:(J.ax*py-J.ay*px)/det,C:next.dc*rate};
   if(!this.advance(next.q,velocity,dt))return;
-  this.patternTime=t;this.patternPhase=profile.phase;this.patternClockRate=rate;this.time+=dt;
-  if(profile.complete){this.recordTrace(true);this.halt();this.patternComplete=true;this.message=this.pattern.name+' voltooid · Reset → Home om opnieuw te tekenen';return;}
+  this.patternTime=t;this.patternPhase=next.phase;this.patternClockRate=rate;this.time+=dt;
+  if(next.complete){this.recordTrace(true);this.halt();this.patternComplete=true;this.message=this.pattern.name+' voltooid · Reset → Home om opnieuw te tekenen';return;}
   if(this.stopping&&rate===0){const goHome=this.afterStopHome;this.halt();this.message='Gepauzeerd op het patroon · Play hervat';if(goHome)this.home();}
  }
  recordTrace(force=false) {
@@ -2356,104 +2053,6 @@ window.MotioSimulation={Simulation};
 
 const {TAU}=window.MotioMath;
 const colors={A:'#b9a0ff',B:'#64d8a1',C:'#f4c367'};
-const n=v=>Number(v).toFixed(2);
-const line=(a,b,color,width=2,dash='')=>`<line x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${color}" stroke-width="${width}" ${dash?`stroke-dasharray="${dash}"`:''}/>`;
-const circle=(p,r,fill,stroke='#a9becd',w=1.5)=>`<circle cx="${n(p.x)}" cy="${n(p.y)}" r="${r}" fill="${fill}" stroke="${stroke}" stroke-width="${w}"/>`;
-const text=(str,x,y,color='#b5c7d7',size=11)=>`<text x="${n(x)}" y="${n(y)}" fill="${color}" font-size="${size}" font-family="Consolas,monospace">${str}</text>`;
-function tracePath(trace,limit=12000) {
- let s='';
- for(let i=Math.max(0,trace.length-limit);i<trace.length;i++){const p=trace[i];s+=(p.break||i===Math.max(0,trace.length-limit)?'M':'L')+n(p.x)+','+n(p.y);}
- return s;
-}
-function mechanismSVG(sim,technical=false,mode='assembly') {
- const d=sim.geometry,p=sim.pose,c=sim.config,b=d.base,paper=d.paper;
- const vb=[b.x-25,b.y-25,b.width+50,b.height+90];
- let s='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+vb.join(' ')+'" role="img"><title>SIMV7 · drie directe aandrijvingen</title>';
- s+='<rect x="'+b.x+'" y="'+b.y+'" width="'+b.width+'" height="'+b.height+'" fill="#b89b6b" stroke="#725a39"/>';
- s+='<rect x="'+(b.x+d.box.wall)+'" y="'+(b.y+d.box.wall)+'" width="'+(b.width-2*d.box.wall)+'" height="'+(b.height-2*d.box.wall)+'" fill="none" stroke="#d8be95" stroke-width=".7"/>';
- const exposed=mode==='drive'||mode==='bearing';
- if(!exposed) {
-  s+=circle(paper,paper.radius,'#334650cc','#899eae',2);
-  s+='<g transform="translate('+paper.x+' '+paper.y+') rotate('+n(sim.q.C*180/Math.PI)+')">'+circle({x:0,y:0},paper.radius,'#f4f0e7','#a7bccb',.7)+'<circle r="'+paper.safeRadius+'" fill="none" stroke="#b5a284" stroke-width=".7" stroke-dasharray="3 4"/>';
-  s+=circle({x:paper.radius-paper.margin/2,y:0},1.5,'#b5a284','none',0);
-  if(!technical)s+='<path d="'+tracePath(sim.trace)+'" fill="none" stroke="#263846" stroke-width=".8"/>';
-  s+='</g>';
- }
- if(sim.showWorkspace&&sim.workspace) {
-  s+='<g opacity=".26" pointer-events="none">';
-  for(const cell of sim.workspace.cells){const color={SAFE:'#64d8a1',CAUTION:'#f4c367',CRITICAL:'#ed6778',UNREACHABLE:'#b44455'}[cell.state];s+='<rect x="'+(cell.x-sim.workspace.step/2)+'" y="'+(cell.y-sim.workspace.step/2)+'" width="'+sim.workspace.step+'" height="'+sim.workspace.step+'" fill="'+color+'"/>';}
-  s+='</g>';
- }
- for(const key of ['A','B','C']) {
-  const a=d[key],m=a.motor,o=a.pivot,color=colors[key];
-  const mw=d.motor.width,hole=d.motor.mountingPitch/2,hidden=!exposed;
-  s+='<g '+(hidden?'opacity=".45"':'')+'><g data-bom="MOTOR" tabindex="0" role="button" aria-label="Motor '+key+'"><rect x="'+n(m.x-mw/2)+'" y="'+n(m.y-mw/2)+'" width="'+mw+'" height="'+mw+'" fill="'+(hidden?'none':'#263443')+'" stroke="'+color+'" '+(hidden?'stroke-dasharray="3 4"':'')+'/>';
-  for(const x of [-hole,hole])for(const y of [-hole,hole])s+=circle({x:m.x+x,y:m.y+y},1.5,hidden?'none':'#0d1621',color,.5);
-  s+=text('M-'+key,m.x-mw/2,m.y-mw/2-9,color,12)+'</g>';
-  s+='<g data-bom="HUB" tabindex="0" role="button" aria-label="Naaf '+key+'">'+circle(o,d.hub.radius,'none',color,.7)+'</g></g>';
-  if(key!=='C')s+=circle(o,4,'#c6d4de',color);
- }
- if(!exposed)for(const key of ['A','B']) {
-  const o=d[key].pivot,e=key==='A'?p.a:p.b,color=colors[key];if(!e)continue;
-  s+='<g data-bom="K-'+key+'" tabindex="0" role="button">'+line(o,e,'#071019',d.crankWidth+3)+line(o,e,color,d.crankWidth)+'</g>';
-  if(p.valid)s+='<g data-bom="L-'+key+'" tabindex="0" role="button">'+line(e,p.pen,'#071019',d.rodWidth+4)+line(e,p.pen,color,d.rodWidth)+line(e,p.pen,'#e4edf4',1)+'</g>';
-  s+=circle(o,4,'#c6d4de')+circle(e,11,'#dce5eb',color,2)+circle(e,4,'#273a49');
- }
- if(p.valid&&!exposed){
-  s+='<g data-bom="PEN" tabindex="0" role="button">'+circle(p.pen,d.pen.jointRadius,'#273a49','#d9e6ed',2)+circle(p.pen,d.pen.boreRadius,'#09121b')+circle(p.pen,d.pen.radius,'#f4c367');
-  s+=line({x:p.pen.x+d.pen.radius,y:p.pen.y},{x:p.pen.x+29,y:p.pen.y},'#a8cbd2',4)+'<rect x="'+(p.pen.x+26)+'" y="'+(p.pen.y-8)+'" width="6" height="16" fill="#62d7dc"/>'+text('Pen',p.pen.x+22,p.pen.y-23,'#62d7dc',11)+'</g>';
- }
- if(technical){
-  s+=text('A '+c.lengthA+' / B '+c.lengthB+' mm h.o.h. · krukken '+c.radiusA+' / '+c.radiusB+' mm',b.x+20,b.y+30,'#62d7dc',12);
-  s+=text('BOX '+b.width+' × '+b.height+' × '+d.box.height+' mm · plaat '+b.thickness+' mm MDF · plateau Ø'+2*paper.radius,b.x+10,b.y+b.height+26,'#b5c7d7',10);
-  s+=text('Papier Ø'+2*paper.radius+' · tekenzone Ø'+2*paper.safeRadius+' · direct 1:1 · microsteps 1/'+d.motorStepsPerFullStep,b.x+10,b.y+b.height+45,'#b5c7d7',10);
- }
- return s+'</svg>';
-}
-// Real axial section: holes subtract material in the actual cut plane.
-function sectionBody(b,focus){
- const offset=b.x-focus.x,w=b.w||2*b.r,h=b.h,lo=-b.z-h/2;
- if(b.shape==='beam'||b.axis==='x')return '';
- const rect=(x,y,w,h)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'"/>';
- const mask='cut-'+b.id;
- let holes=b.inner?rect(offset-b.inner,lo-.01,2*b.inner,h+.02):'';
- for(const c of b.holes||[]){
-  if(c.axis==='x')continue;
-  const dy=focus.y-b.y-(c.y||0);if(Math.abs(dy)>=c.r)continue;
-  const dx=Math.sqrt(c.r*c.r-dy*dy),z=b.z+(c.z||0),H=c.h||h+2;
-  holes+=rect(offset+(c.x||0)-dx,-z-H/2,2*dx,H);
- }
- const color=b.bom==='BASE'||b.bom==='PL'?'#c7ac7e':b.bom==='MOTOR'?'#657a8c':b.bom==='HUB'?'#f4c367':b.bom==='REINF'?'#bac9d4':b.group==='pen'?'#77b4c0':'#c9d6df';
- return '<defs><mask id="'+mask+'" maskUnits="userSpaceOnUse" x="-500" y="-500" width="1000" height="1000"><g fill="white">'+rect(offset-w/2,lo,w,h)+'</g><g fill="black">'+holes+'</g></mask></defs><g fill="'+color+'" stroke="#40576a" stroke-width=".35" mask="url(#'+mask+')">'+rect(offset-w/2,lo,w,h)+'</g>';
-}
-function detailSVG(sim,kind){
- const g=sim.geometry,p=sim.pose,pen=kind==='pen';
- if(pen&&!p.valid)return '<p>Ongeldige ketensluiting</p>';
- const focus=pen?p.pen:g.paper;
- const parts=window.MotioGeometry.bodies(g,p).filter(b=>pen?b.group==='pen'||b.id.startsWith('endP')||b.id.startsWith('jointP')||b.id.startsWith('armShoulderP'):['BASE','stiffenerC','motorC','motorShaftC','motorBossC','hubC','hubPilotC','platter'].includes(b.id));
- let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+(pen?'-40 -130 210 125':'-120 -55 300 110')+'"><title>SIMV7 · '+(pen?'bovenliggende penklem':'motor C direct onder bovenplaat')+'</title>';
- for(const b of parts)svg+=sectionBody(b.id==='BASE'?{...b,x:focus.x,w:235,holes:b.holes.map(h=>({...h,x:h.x+b.x-focus.x}))}:b,focus);
- svg+=line({x:0,y:pen?-125:-50},{x:0,y:pen?-10:45},'#62d7dc',.35,'2 2');
- const labels=pen?[[g.pen.clampZ,'M4 handklem boven armen'],[g.pen.clampZ-9,'M3-klem om gladde PLA-penas'],[g.B.rodZ,'B · 6804 + bovenste borging'],[(g.A.rodZ+g.B.rodZ)/2,'Holle PLA Ø19,9/13 + binnenringbus'],[g.A.rodZ,'A · 6804 + onderste borging']]:[[32,'Plateau Ø210 × 6; onderzijde z=20'],[22,'Pololu Ø19/5 × 5; 4× M3×10'],[12,'As 24 ±1 vanaf motorflens'],[5.5,'6 mm MDF + twee gelijmde ribben'],[-7,'Flens rechtstreeks tegen z=0'],[-27,'SY42STH38-1684A · 42,3 × 38']];
- for(const [z,label] of labels)svg+=text(label,pen?28:31,-z,pen?'#c2d6e4':'#b5c7d7',pen?4:4.2);
- return svg+'</svg>';
-}
-function mountingSVG(sim){
- const g=sim.geometry;
- let svg='<svg xmlns="http://www.w3.org/2000/svg" width="297mm" height="170mm" viewBox="0 0 390 225"><rect width="390" height="225" fill="#fff"/><g font-family="Arial" fill="#172d3c"><text x="12" y="15" font-size="9">MOTIO SIMV7 · motorflens direct onder MDF · maten mm</text>';
- for(const [i,key] of ['A','B','C'].entries()){
-  const x=60+i*125,d=g[key],z0=115;
-  svg+='<g transform="translate('+x+' '+z0+')">';
-  for(const b of window.MotioGeometry.bodies(g,sim.pose).filter(b=>['motor'+key,'motorBoss'+key,'motorShaft'+key,'stiffener'+key,'hub'+key,'hubPilot'+key].includes(b.id)))svg+=sectionBody(b,d.pivot);
-  svg+='<path d="M-42 0 H-11.25 V-6 H-42 Z M11.25 0 H42 V-6 H11.25 Z" fill="#d4bb91" stroke="#172d3c" stroke-width=".4"/>';
-  for(const left of [-17,2.8])svg+='<rect x="'+left+'" y="'+(-(key==='C'?g.paper.z+g.paper.thickness/2:d.crankZ+g.crankHeight/2))+'" width="14.2" height="'+(key==='C'?g.paper.thickness:g.crankHeight)+'" fill="#a4bbcb" stroke="#172d3c" stroke-width=".4"/>';
-  if(key==='B')svg+='<rect x="-14" y="-27" width="11.2" height="4" fill="#a4bbcb"/><rect x="2.8" y="-27" width="11.2" height="4" fill="#a4bbcb"/>';
-  svg+='<g font-size="5"><text x="-42" y="-63">'+key+' · naaf '+d.hubBottom+'…'+d.hubTop+'</text><text x="-42" y="-53">'+(key==='C'?'Plateau': 'Kruk')+' onderkant z='+d.hubTop+'</text><text x="-42" y="-43">Armlaag '+(d.rodZ??'—')+'</text><text x="-42" y="52">Montagevlak z=0</text></g></g>';
- }
- svg+='<g font-size="5.4"><text x="12" y="184">M3×10 − ring 0,8 − MDF 6 → 3,2 mm draad (motor max. 4,5).</text><text x="12" y="195">Motoras min. 23; alle Pololu-naven volledig 5 mm op de as. Papier boven z=26.</text><text x="12" y="206">PLA-krukken; M8-scharnieren; PLA-penas zonder draad. Fysieke passing en warmte testen.</text></g></g></svg>';
- return svg;
-}
-function sectionSVG(sim,exploded=false){return detailSVG(sim,'spindle',exploded);}
 class PaperRenderer {
  constructor(canvas){this.canvas=canvas;this.ctx=canvas.getContext('2d');this.cache=document.createElement('canvas');this.cacheContext=this.cache.getContext('2d');this.lastTrace=null;this.count=0;}
  render(sim) {
@@ -2474,7 +2073,7 @@ class PaperRenderer {
   ctx.restore();
  }
 }
-window.MotioRenderers={mechanismSVG,sectionSVG,detailSVG,mountingSVG,PaperRenderer,colors};
+window.MotioRenderers={PaperRenderer,colors};
 })();
 '''
 
@@ -2506,47 +2105,50 @@ button:disabled{opacity:.35;cursor:default}
 button[aria-pressed=true]{border-color:var(--cyaan);color:var(--cyaan)}
 svg{display:block;width:100%;height:100%}
 [hidden]{display:none!important}
-
-/* ---------- kopbalk ---------- */
-header{flex:none;height:50px;display:flex;align-items:center;gap:8px;padding:0 10px}
-.merk{font-size:22px;font-weight:800;letter-spacing:5px;color:var(--cyaan);margin-right:auto}
-.pil{height:30px;display:inline-flex;align-items:center;gap:7px;padding:0 12px;border-radius:15px;font-size:13px;font-weight:700;
- background:var(--vlak2);border:1px solid var(--rand);color:var(--grijs);white-space:nowrap}
-.pil::before{content:'';width:8px;height:8px;border-radius:50%;background:currentColor}
-.pil.ok{color:var(--groen);border-color:#2b6a4c;background:#11291f}
-.pil.warn{color:var(--geel);border-color:#6d5726;background:#2b2412}
+/* ---------- kopbalk met de stappen ---------- */
+header{flex:none;height:54px;display:flex;align-items:center;gap:10px;padding:0 12px}
+.merk{font-size:22px;font-weight:800;letter-spacing:5px;color:var(--cyaan)}
+#stappen{flex:1;display:flex;justify-content:center;gap:6px;list-style:none;font-size:14px;font-weight:700;color:var(--dim)}
+#stappen li{display:flex;align-items:center;gap:7px;padding:4px 10px 4px 4px;border-radius:16px}
+#stappen i{width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:13px;background:var(--vlak2)}
+#stappen .nu{color:var(--tekst);background:var(--vlak2)}
+#stappen .nu i{background:var(--cyaan);color:#05252b}
+#stappen .gedaan{color:var(--groen)}#stappen .gedaan i{background:#123326}
+.pil{height:30px;display:inline-flex;align-items:center;gap:7px;padding:0 12px;border-radius:15px;font-size:13px;font-weight:700;white-space:nowrap;
+ color:var(--geel);border:1px solid #6d5726;background:#2b2412}
 .pil.bad{color:var(--rood);border-color:#6e2c2c;background:#2c1416}
-.pil.bezig{color:var(--cyaan);border-color:#286068;background:#0f2a30}
-#knop-exit{height:36px;padding:0 12px;font-size:13px;font-weight:700;color:var(--grijs);border-radius:10px}
 
-/* ---------- midden ---------- */
-main{flex:1;min-height:0;display:flex;gap:8px;padding:0 8px}
+/* ---------- hoofdmenu ---------- */
+#menu{flex:1;min-height:0;display:flex;flex-direction:column;gap:14px;padding:4px 14px 12px}
+#menu h1{text-align:center;font-size:32px;line-height:1.2}
+#keuzes{flex:1;min-height:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+#keuzes button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:0;padding:14px 10px;border-width:3px;border-radius:20px;background:var(--vlak)}
+#keuzes div{width:100%;flex:0 1 200px;min-height:0}
+#keuzes b{font-size:25px;line-height:1.15}
+#keuzes span{font-size:16px;color:var(--grijs)}
+#keuzes .k1{border-color:var(--cyaan)}#keuzes .k1 b{color:var(--cyaan)}
+#keuzes .k2{border-color:var(--c)}#keuzes .k2 b{color:var(--c)}
+#keuzes .k3{border-color:var(--a)}#keuzes .k3 b{color:var(--a)}
+.menu-onder{flex:none;display:flex;align-items:center;gap:10px}
+.menu-onder button{height:44px;padding:0 16px;font-size:14px;font-weight:700;color:var(--grijs)}
+#menu-melding{flex:1;text-align:center;font-size:15px;color:#ffb0b0}
+
+/* ---------- werkblad: schijf links, paneel rechts ---------- */
+main{flex:1;min-height:0;display:flex;gap:10px;padding:0 10px 10px}
 #links{width:418px;flex:none;position:relative;background:var(--vlak);border:1px solid var(--rand);border-radius:16px;overflow:hidden}
 #papier{position:absolute;inset:0;width:100%;height:100%;display:block}
-#bak{position:absolute;inset:46px 6px 54px}
+#bak{position:absolute;inset:40px 6px 56px}
 .papier-kop{position:absolute;left:12px;right:12px;top:10px;display:flex;align-items:baseline;gap:8px;pointer-events:none}
-#patroon-naam{font-weight:800;font-size:15px}
-#duur{margin-left:auto;font-size:13px;color:var(--grijs);font-variant-numeric:tabular-nums}
-#voortgang{position:absolute;left:12px;right:12px;top:34px;height:5px;border-radius:3px;background:var(--rand);overflow:hidden}
-#voortgang i{display:block;height:100%;width:0;background:var(--cyaan);transition:width .3s}
-.papier-knoppen{position:absolute;right:8px;bottom:8px;display:flex;gap:6px}
-.papier-knoppen button{height:40px;padding:0 12px;font-size:13px;font-weight:700;background:rgba(18,26,36,.92)}
-
+#patroon-naam{font-weight:800;font-size:16px}
+#duur{margin-left:auto;font-size:14px;color:var(--grijs)}
+#knop-bak{position:absolute;right:8px;bottom:8px;height:40px;padding:0 12px;font-size:13px;font-weight:700;background:rgba(18,26,36,.92)}
 #rechts{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--vlak);border:1px solid var(--rand);border-radius:16px;overflow:hidden}
-#tabs{flex:none;display:flex;gap:4px;padding:5px;border-bottom:1px solid var(--rand)}
-#tabs button{flex:1;height:42px;border:0;border-radius:10px;background:none;font-weight:700;font-size:14px;color:var(--grijs)}
-#tabs button[aria-selected=true]{background:#0f2a33;color:var(--cyaan)}
-.tab{flex:1;min-height:0;overflow-y:auto;padding:8px}
-.tab::-webkit-scrollbar{width:22px}
-.tab::-webkit-scrollbar-track{background:var(--vlak)}
-.tab::-webkit-scrollbar-thumb{background:#3b5064;border-radius:11px;border:5px solid var(--vlak);min-height:60px}
-.label{font-size:12px;font-weight:700;letter-spacing:.6px;color:var(--grijs);text-transform:uppercase;margin:2px 2px 6px}
-
-/* patronen */
-.tempo{display:flex;align-items:center;gap:6px;margin-bottom:8px;background:var(--bg);border-radius:12px;padding:5px 5px 5px 12px}
-.tempo span{flex:1;color:var(--grijs);font-size:14px}
-.tempo button{width:46px;height:40px;font-size:22px;font-weight:800}
-#tempo-waarde{min-width:54px;text-align:center;color:var(--cyaan);font-size:18px}
+.paneel{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px;padding:10px}
+.paneel>h2{flex:none;font-size:21px;text-align:center}
+#paneel-patroon{padding-right:4px}
+#patronen{flex:1;min-height:0;overflow-y:auto;align-content:start;padding-right:4px}
+#patronen::-webkit-scrollbar{width:22px}
+#patronen::-webkit-scrollbar-thumb{background:#3b5064;border-radius:11px;border:5px solid var(--vlak);min-height:60px}
 #patronen{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .patroon{height:134px;padding:6px 6px 7px;display:flex;flex-direction:column;gap:2px;position:relative;text-align:left;min-width:0}
 .patroon svg{flex:1;min-height:0}
@@ -2555,165 +2157,120 @@ main{flex:1;min-height:0;display:flex;gap:8px;padding:0 8px}
 .patroon[aria-pressed=true]{border-color:var(--cyaan);background:#0f2a33;color:inherit}
 .patroon[aria-pressed=true]::after{content:'✓';position:absolute;top:6px;right:6px;width:24px;height:24px;border-radius:50%;
  background:var(--cyaan);color:#05252b;font-weight:900;font-size:14px;display:flex;align-items:center;justify-content:center}
-
-/* woord */
-#tab-woord{display:flex;flex-direction:column;gap:6px;overflow:hidden}
-.woord-rij{display:flex;gap:6px;flex:none}
-#woord-tekst{flex:1;min-width:0;height:48px;display:flex;align-items:center;padding:0 12px;font-size:26px;font-weight:800;
+#woord-tekst{flex:none;height:52px;display:flex;align-items:center;padding:0 12px;font-size:26px;font-weight:800;
  letter-spacing:4px;background:var(--bg);border:2px solid var(--rand);border-radius:12px}
 #woord-tekst:empty::before{content:'Typ een woord';font-size:15px;font-weight:400;letter-spacing:0;color:var(--dim)}
-#woord-gebruik{width:100px;font-weight:800;background:#0f2a33;border-color:var(--cyaan);color:var(--cyaan)}
-#woord-voorbeeld{flex:1;min-height:40px;background:var(--bg);border-radius:12px;padding:3px}
-#toetsen{flex:none;display:grid;grid-template-columns:repeat(9,1fr);gap:4px}
-#toetsen button{height:42px;padding:0;font-size:17px;font-weight:700;border-radius:9px}
-#toetsen .wis{grid-column:span 1;color:var(--geel)}
-
-/* motoren testen: start het losse testprogramma (code 9999) */
-.test-doos{width:470px}
-.blok{display:flex;align-items:center;gap:10px;text-align:left;background:#2b2412;border:1px solid #6d5726;color:var(--geel);border-radius:12px;padding:8px 8px 8px 12px;font-size:14px;line-height:1.35}
-.blok b{color:#fff}.blok span{flex:1}
-#test-uitzetten{height:42px;padding:0 14px;font-weight:800;background:#2b2412;border-color:var(--geel);color:var(--geel)}
-#test-bezig{font-size:16px;color:var(--cyaan)}#test-bezig b{color:var(--cyaan)}
-#test-start{height:64px;font-size:18px;font-weight:900;background:#123326;border:3px solid var(--groen);color:var(--groen)}
-#test-sluit{height:48px;font-weight:700}
-
-/* zelf maken */
-#tab-zelf{display:flex;flex-direction:column;gap:8px}
-.zelf-info{display:flex;flex-direction:column;gap:2px;padding:2px 4px}
-.zelf-info b{font-size:17px}
-.zelf-info small{font-size:13px;color:var(--grijs)}
-.zelf-rij{display:flex;align-items:center;gap:8px;background:var(--bg);border-radius:12px;padding:6px 6px 6px 12px}
+#toetsen{flex:1;min-height:0;display:grid;grid-template-columns:repeat(7,1fr);grid-auto-rows:1fr;gap:7px}
+#toetsen button{min-width:0;padding:0;font-size:20px;font-weight:700;border-radius:10px}
+#toetsen .wis{grid-column:span 2;color:var(--geel)}
+.zelf-rij{display:flex;align-items:center;gap:8px;background:var(--bg);border-radius:12px;padding:6px 8px 6px 12px}
 .zelf-rij>span{width:72px;flex:none;font-size:14px;font-weight:700;color:var(--grijs)}
 .zelf-rij .keuze,.zelf-rij .teller{flex:1}
-.zelf-rij .keuze button{height:46px;font-size:15px}
-.teller{display:flex;align-items:center;gap:6px}
-.teller button{width:70px;height:46px;font-size:24px;font-weight:800}
+.zelf-rij .keuze{display:flex;gap:10px;min-width:0}
+.zelf-rij .keuze button{flex:1;min-width:0;height:48px;padding:0;font-size:15px}
+.teller{display:flex;align-items:center;gap:10px}
+.teller button{width:74px;height:48px;font-size:24px;font-weight:800}
 .teller b{flex:1;text-align:center;font-size:24px;color:var(--cyaan)}
+.uitleg{font-size:16px;line-height:1.5;color:var(--grijs)}
+#kies-melding{flex:none;margin:0 10px 10px;padding:8px 12px;border-radius:10px;background:#2c1416;color:#ffc0c0;font-size:14px}
+#onder{flex:none;height:84px;display:flex;gap:10px;padding:0 10px 10px}
+.terug{width:190px;font-size:20px;font-weight:800;color:var(--grijs)}
+.groen{font-size:26px;font-weight:900;background:#123326;border:3px solid var(--groen);color:var(--groen)}
+#knop-teken{flex:1}
 
-/* machine */
-#tab-machine{display:flex;flex-direction:column;gap:8px}
-.kaart{background:var(--bg);border-radius:12px;padding:10px 12px}
+/* ---------- tijdens en na het tekenen ---------- */
+#paneel-teken{justify-content:center;text-align:center;gap:12px;padding:16px}
+#teken-ikoon{align-self:center;width:84px;height:84px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:46px;font-weight:900}
+#teken-titel{font-size:27px;line-height:1.2}
+#teken-tekst{font-size:17px;line-height:1.45;color:var(--grijs)}
+#teken-procent{font-size:68px;font-weight:900;line-height:1;color:var(--cyaan);font-variant-numeric:tabular-nums}
+#voortgang{flex:none;height:14px;border-radius:7px;background:var(--rand);overflow:hidden}
+#voortgang i{display:block;height:100%;width:0;background:var(--cyaan);transition:width .3s}
+#paneel-teken button{flex:none;height:78px;font-size:24px;font-weight:900}
+#knop-pauze{border-color:var(--geel);color:var(--geel);background:#2b2412}
+#knop-stop{background:#4a1519;border:3px solid var(--rood);color:#fff}
 #live{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
-.motor{background:var(--vlak2);border-radius:10px;padding:8px 10px;font-size:13px;color:var(--grijs);font-variant-numeric:tabular-nums}
-.motor strong{display:block;font-size:13px}
-.motor b{display:block;font-size:19px;color:var(--tekst)}
-.motor.a strong{color:var(--a)}.motor.b strong{color:var(--b)}.motor.c strong{color:var(--c)}
-#home-tekst{font-size:13px;line-height:1.45;color:var(--grijs)}
-#home-tekst strong{color:var(--tekst)}
-#home-staat{display:inline-block;margin-bottom:4px;font-weight:800;font-size:14px}
-#home-staat.ok{color:var(--groen)}#home-staat.nee{color:var(--geel)}
-.breed{width:100%;height:52px;font-weight:800;font-size:14px;background:#0f2a33;border-color:var(--cyaan);color:var(--cyaan)}
-#pen{font-size:12px;color:var(--grijs);text-align:center}
+.motor{background:var(--vlak2);border-radius:10px;padding:6px;font-size:12px;color:var(--grijs);font-variant-numeric:tabular-nums}
+.motor b{display:block;font-size:16px;color:var(--tekst)}
+.klaar #teken-ikoon{background:#123326;color:var(--groen)}.klaar #teken-titel{color:var(--groen)}
+.fout #teken-ikoon{background:#4a1519;color:#fff}
 
-/* ---------- melding en knoppen ---------- */
-#bericht{flex:none;height:34px;margin:6px 8px;display:flex;align-items:center;gap:10px;padding:0 12px;border-radius:10px;
- background:var(--vlak);font-size:14px;color:var(--grijs);white-space:nowrap;overflow:hidden}
-#bericht i{flex:none;width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;
- font-style:normal;font-weight:900;font-size:13px;background:#0f2a33;color:var(--cyaan)}
-#bericht span{overflow:hidden;text-overflow:ellipsis}
-#bericht.fout{background:#2c1416;color:#ffc0c0}
-#bericht.fout i{background:var(--rood);color:#fff}
-#knoppen{flex:none;height:86px;display:flex;gap:8px;padding:0 8px 8px}
-#knoppen button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
- font-weight:800;font-size:13px;letter-spacing:.6px}
-#knoppen b{font-size:24px;line-height:1}
-#knop-start{flex:2.2!important;flex-direction:row!important;gap:12px!important;font-size:24px!important;
- background:#123326;border-color:var(--groen)!important;color:var(--groen)}
-#knop-start b{font-size:28px}
-#noodstop{flex:1.6!important;flex-direction:row!important;gap:10px!important;font-size:22px!important;
- background:#4a1519;border:3px solid var(--rood)!important;color:#fff}
-#knoppen button:disabled{opacity:1;background:#0f151c!important;border-color:#1b2530!important;color:#3b4855!important;box-shadow:none;animation:none}
-#knoppen .volgende{border-color:var(--cyaan)!important;color:var(--cyaan)!important;background:#0f2e37!important;animation:puls 1.8s ease-in-out infinite}
-@keyframes puls{0%,100%{box-shadow:0 0 0 0 rgba(95,212,220,.45)}50%{box-shadow:0 0 0 6px rgba(95,212,220,0)}}
+/* ---------- klaarzetten ---------- */
+#klaarzetten{flex:1;min-height:0;display:flex;gap:14px;padding:0 12px 12px}
+#home-beeld{flex:0 1 420px;min-width:0;display:flex;align-items:center;background:var(--vlak);border-radius:16px;padding:6px}
+#home-beeld svg{max-height:100%}
+.home-tekst{flex:1;min-width:0;display:flex;flex-direction:column;gap:12px}
+.home-tekst h2{font-size:26px;line-height:1.15}
+.checklist{list-style:none;display:flex;flex-direction:column;gap:14px}
+.checklist li{display:flex;gap:12px;align-items:center;font-size:17px;line-height:1.3;color:var(--grijs)}
+.checklist li b{color:var(--tekst)}
+.checklist i{flex:none;width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-style:normal;font-weight:900;font-size:17px;color:#081015}
+.c-blad i{background:#f4f0e7}.c-pen i{background:var(--cyaan)}.c-rood i{background:var(--rood)}.c-kruk i{background:linear-gradient(135deg,var(--a) 50%,var(--b) 50%)}
+.checklist .ka{color:var(--a)}.checklist .kb{color:var(--b)}
+#home-melding{font-size:14px;color:#ffb0b0}
+#home-ja{margin-top:auto;flex:none;height:88px;font-size:22px}
+#home-nee{flex:none;width:auto;height:56px;font-size:18px}
 
 /* ---------- vensters ---------- */
 .scherm{position:fixed;inset:0;background:rgba(5,8,12,.94);display:flex;align-items:center;justify-content:center;z-index:5}
-.doos{width:420px;display:flex;flex-direction:column;gap:12px;text-align:center;background:var(--vlak);border:1px solid var(--rand);border-radius:18px;padding:20px}
-.doos h2{font-size:21px}
-.doos p{color:var(--grijs);line-height:1.5;font-size:15px}
-.home-doos{width:772px;height:560px;max-width:calc(100% - 16px);max-height:calc(100% - 16px);display:flex;gap:14px;background:var(--vlak);border:1px solid var(--rand);border-radius:18px;padding:14px}
-#home-beeld{flex:0 1 430px;min-width:0;display:flex;align-items:center;background:var(--bg);border-radius:14px;padding:6px}
-#home-beeld svg{max-height:100%}
-.home-tekst{flex:1 1 300px;min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:12px;padding:6px 2px 0}
-.home-tekst h2{font-size:22px;line-height:1.15}
-.checklist{list-style:none;display:flex;flex-direction:column;gap:10px}
-.checklist li{display:flex;gap:10px;align-items:flex-start;font-size:15px;line-height:1.35;color:var(--grijs)}
-.checklist li b{color:var(--tekst)}
-.checklist i{flex:none;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-style:normal;font-weight:900;font-size:15px;color:#081015}
-.c-pen i{background:var(--cyaan)}.c-rood i{background:var(--rood)}.c-kruk i{background:linear-gradient(135deg,var(--a) 50%,var(--b) 50%)}
-.checklist .ka{color:var(--a)}.checklist .kb{color:var(--b)}
-.tip{font-size:13px;color:var(--dim);line-height:1.4}
-#home-ja{margin-top:auto;height:68px;font-size:18px;font-weight:900;background:#123326;border:3px solid var(--groen);color:var(--groen)}
-#home-nee{height:48px;flex:none;font-weight:700}
-#home-ja{flex:none}
-.doos{max-height:calc(100% - 16px);overflow:auto}
-/* lage schermen (bv. 800 x 480 of met browserbalk): alles compacter, knoppen blijven zichtbaar */
-@media (max-height:560px){
- .home-doos{padding:10px;gap:10px}
- .home-tekst{gap:8px}
- .home-tekst h2{font-size:18px}
- .checklist{gap:6px}.checklist li{font-size:13px}.checklist i{width:24px;height:24px;font-size:13px}
- .tip{display:none}
- #home-ja{height:56px;font-size:16px}#home-nee{height:42px}
- .doos{padding:14px;gap:8px}#exit-code{height:40px;line-height:40px}#cijfers button{height:42px}#exit-ok{height:46px}
- .test-paneel{inset:6px;padding:10px;gap:6px}
- .keuze button{height:44px}#test-stop{height:54px}.test-voet button{height:40px}
-}
-.waarschuwing{width:440px}
-.waarschuwing .teken{align-self:center;width:56px;height:56px;border-radius:50%;background:var(--geel);color:#2b2412;
- font-size:34px;font-weight:900;display:flex;align-items:center;justify-content:center}
-.waarschuwing p b{color:var(--tekst)}
-#stop-nee{height:60px;font-size:17px;font-weight:800;background:#123326;border:3px solid var(--groen);color:var(--groen)}
-#stop-ja{height:50px;font-weight:800;background:#2b2412;border-color:var(--geel);color:var(--geel)}
+.doos{width:440px;max-height:calc(100% - 16px);overflow:auto;display:flex;flex-direction:column;gap:12px;text-align:center;background:var(--vlak);border:1px solid var(--rand);border-radius:18px;padding:20px}
+.doos h2{font-size:23px}
+.doos p{color:var(--grijs);line-height:1.5;font-size:16px}
+.doos p b{color:var(--tekst)}
+#stop-nee{height:70px;font-size:19px}
+#stop-ja{height:56px;font-size:17px;font-weight:800;background:#4a1519;border-color:var(--rood)}
+#test-start{height:64px;font-size:18px}
+#test-sluit{height:48px;font-weight:700}
 #exit-scherm .doos{width:320px}
 #exit-code{height:48px;font-size:30px;letter-spacing:10px;background:var(--bg);border-radius:12px;line-height:48px}
 #exit-melding{height:18px;color:var(--rood);font-size:13px}
 #cijfers{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
 #cijfers button{height:52px;font-size:24px;font-weight:700}
 #exit-ok{height:52px;font-weight:800;background:#4a1519;border-color:var(--rood)}
+/* lage schermen (bv. 800 x 480): compacter, knoppen blijven zichtbaar */
+@media (max-height:560px){
+ #menu{gap:8px}#menu h1{font-size:25px}
+ #onder{height:68px}
+ .paneel{gap:6px;padding:8px}.paneel>h2{font-size:18px}
+ .zelf-rij .keuze button,.teller button{height:40px}
+ #paneel-teken{gap:8px;padding:10px}#teken-ikoon{width:56px;height:56px;font-size:30px}
+ #teken-titel{font-size:22px}#teken-tekst{font-size:15px}#teken-procent{font-size:46px}#paneel-teken button{height:58px}
+ .home-tekst{gap:8px}.home-tekst h2{font-size:21px}.checklist{gap:8px}.checklist li{font-size:15px}.checklist i{width:28px;height:28px}
+ #home-ja{height:66px}#home-nee{height:46px}
+ .doos{padding:14px;gap:8px}#exit-code{height:40px;line-height:40px}#cijfers button{height:42px}#exit-ok{height:46px}
+}
 </style>
 </head>
 <body>
 <header>
  <div class="merk">MOTIO</div>
+ <ol id="stappen"><li><i>1</i>Kiezen</li><li><i>2</i>Klaarzetten</li><li><i>3</i>Tekenen</li></ol>
  <span id="verbinding" class="pil bad">GEEN VERBINDING</span>
- <span id="status" class="pil">UIT</span>
- <button id="knop-exit">Afsluiten</button>
 </header>
 
-<main>
+<section id="menu">
+ <h1>Wat wil je tekenen?</h1>
+ <div id="keuzes">
+  <button class="k1" data-kies="patroon"><div></div><b>Patroon</b><span>Kies een mooie figuur</span></button>
+  <button class="k2" data-kies="woord"><div></div><b>Woord</b><span>Typ je naam</span></button>
+  <button class="k3" data-kies="zelf"><div></div><b>Zelf maken</b><span>Ontwerp je eigen bloem</span></button>
+ </div>
+ <div class="menu-onder"><button data-kies="kruis">⚙ Testkruis</button><span id="menu-melding"></span><button id="knop-exit">Afsluiten</button></div>
+</section>
+
+<main id="werkblad" hidden>
  <section id="links">
   <canvas id="papier"></canvas>
   <div id="bak" hidden></div>
   <div class="papier-kop"><span id="patroon-naam"></span><span id="duur"></span></div>
-  <div id="voortgang" hidden><i id="voortgang-balk"></i></div>
-  <div class="papier-knoppen">
-   <button id="knop-voorbeeld" aria-pressed="true">Voorbeeld</button>
-   <button id="knop-bak" aria-pressed="false">Bovenaanzicht</button>
-  </div>
+  <button id="knop-bak" aria-pressed="false">Bovenaanzicht</button>
  </section>
-
  <section id="rechts">
-  <nav id="tabs">
-   <button data-tab="patronen" aria-selected="true">Patronen</button>
-   <button data-tab="woord" aria-selected="false">Woord</button>
-   <button data-tab="zelf" aria-selected="false">Zelf maken</button>
-   <button data-tab="machine" aria-selected="false">Machine</button>
-  </nav>
+  <div id="paneel-patroon" class="paneel"><h2>Kies een patroon</h2><div id="patronen"></div></div>
 
-  <div id="tab-patronen" class="tab">
-   <div class="tempo"><span>Tempo</span><button id="tempo-min">−</button><b id="tempo-waarde"></b><button id="tempo-plus">+</button></div>
-   <div id="patronen"></div>
-  </div>
+  <div id="paneel-woord" class="paneel" hidden><h2>Typ een woord</h2><div id="woord-tekst"></div><div id="toetsen"></div></div>
 
-  <div id="tab-woord" class="tab" hidden>
-   <div class="woord-rij"><div id="woord-tekst"></div><button id="woord-gebruik">Gebruik</button></div>
-   <div id="woord-voorbeeld"></div>
-   <div id="toetsen"></div>
-  </div>
-
-  <div id="tab-zelf" class="tab" hidden>
-   <div class="zelf-info"><b>Maak je eigen patroon</b><small id="zelf-uitleg">Je ziet het meteen op het papier</small></div>
+  <div id="paneel-zelf" class="paneel" hidden><h2>Maak je eigen bloem</h2>
    <div class="zelf-rij"><span>Blaadjes</span>
     <div class="teller"><button id="zelf-min">−</button><b id="zelf-aantal"></b><button id="zelf-plus">+</button></div></div>
    <div class="zelf-rij"><span>Grootte</span><div class="keuze" data-zet="grootte">
@@ -2724,68 +2281,60 @@ main{flex:1;min-height:0;display:flex;gap:8px;padding:0 8px}
     <button data-v="nee">Nee</button><button data-v="ja">Ja</button></div></div>
   </div>
 
-  <div id="tab-machine" class="tab" hidden>
-   <div class="kaart"><div class="label">Motoren</div><div id="live"></div></div>
-   <div class="kaart">
-    <div class="label">Vaste home</div>
-    <span id="home-staat"></span>
-    <div id="home-tekst">Pen precies in het <strong>midden van het papier</strong> (cyaan ring), plateau-markering op
-     <strong>0°</strong>. Zet de machine <strong>met de hand</strong> in home terwijl ze UIT staat en bevestig bij AAN.
-     Staat de pen na HOME niet op de markering, dan zijn er stappen verloren.</div>
-   </div>
-   <button id="knop-kruis" class="breed">Testpatroon · kruis van 4 lijnen (90 mm)</button>
-   <div id="pen"></div>
+  <div id="paneel-kruis" class="paneel" hidden><h2>Testkruis</h2>
+   <p class="uitleg">Om na te meten of de machine juist tekent: een kruis met 4 lijnen van 90 mm, telkens 90° uit elkaar.</p></div>
+
+  <div id="paneel-teken" class="paneel" hidden>
+   <div id="teken-ikoon"></div>
+   <h2 id="teken-titel"></h2>
+   <div id="teken-procent"></div>
+   <div id="voortgang"><i id="voortgang-balk"></i></div>
+   <p id="teken-tekst"></p>
+   <div id="live"></div>
+   <button id="knop-pauze">❚❚ PAUZE</button>
+   <button id="knop-verder" class="groen">▶ VERDER</button>
+   <button id="knop-stop">■ STOP</button>
+   <button id="knop-menu" class="groen">Hoofdmenu</button>
   </div>
+  <div id="kies-melding" hidden></div>
  </section>
 </main>
 
-<div id="bericht"><i id="bericht-ikoon">i</i><span id="bericht-tekst"></span></div>
-
-<footer id="knoppen">
- <button id="knop-aan"><b>⏻</b><span>AAN</span></button>
- <button id="knop-start"><b>▶</b><span>START</span></button>
- <button id="knop-pauze"><b>❚❚</b><span>PAUZE</span></button>
- <button id="knop-home"><b>⌂</b><span>HOME</span></button>
- <button id="knop-wis"><b>⌫</b><span>WIS</span></button>
- <button id="noodstop"><b>■</b><span>STOP</span></button>
+<footer id="onder" hidden>
+ <button id="knop-terug" class="terug">← Terug</button>
+ <button id="knop-teken" class="groen">Volgende →</button>
 </footer>
 
-<div id="home-scherm" class="scherm" hidden>
- <div class="home-doos">
-  <div id="home-beeld"></div>
-  <div class="home-tekst">
-   <h2>Zet MOTIO in de startpositie</h2>
-   <ol class="checklist">
-    <li class="c-pen"><i>1</i><span><b>Pen</b> precies in het <b>midden</b> van het papier</span></li>
-    <li class="c-rood"><i>2</i><span><b>Rode markering</b> van het plateau op <b>0°</b></span></li>
-    <li class="c-kruk"><i>3</i><span>Krukken <b class="ka">A</b> en <b class="kb">B</b> staan zoals op de tekening</span></li>
-   </ol>
-   <p class="tip">Zolang MOTIO uit staat, draaien de krukken en het plateau vrij met de hand.</p>
-   <button id="home-ja">✓ Staat goed · MOTOREN AAN</button>
-   <button id="home-nee">Nog niet</button>
-  </div>
+<section id="klaarzetten" hidden>
+ <div id="home-beeld"></div>
+ <div class="home-tekst">
+  <h2>Zet de machine klaar</h2>
+  <ol class="checklist">
+   <li class="c-blad"><i>1</i><span>Leg een <b>nieuw blad papier</b></span></li>
+   <li class="c-pen"><i>2</i><span>Zet de <b>pen</b> in het <b>midden</b> van het papier</span></li>
+   <li class="c-rood"><i>3</i><span>Draai de <b>rode streep</b> van de schijf naar <b>0°</b></span></li>
+   <li class="c-kruk"><i>4</i><span>Armen <b class="ka">A</b> en <b class="kb">B</b> staan zoals op de tekening</span></li>
+  </ol>
+  <p id="home-melding"></p>
+  <button id="home-ja" class="groen">✓ Staat goed<br>START TEKENEN</button>
+  <button id="home-nee" class="terug">← Terug</button>
  </div>
-</div>
+</section>
 
 <div id="stop-scherm" class="scherm" hidden>
- <div class="doos waarschuwing">
-  <div class="teken">!</div>
+ <div class="doos">
   <h2>Tekening stoppen?</h2>
-  <p>De tekening is nog niet klaar. Ga je nu naar <b>HOME</b>, dan kan je deze tekening <b>niet meer verder zetten</b>.
-   START begint daarna opnieuw vanaf het begin.</p>
-  <button id="stop-nee">Nee, verder tekenen</button>
-  <button id="stop-ja">Ja, stoppen en naar HOME</button>
+  <p>De tekening is nog niet af. Als je stopt, kan je ze <b>niet meer verder zetten</b>.</p>
+  <button id="stop-nee" class="groen">Nee, niet stoppen</button>
+  <button id="stop-ja">Ja, stoppen</button>
  </div>
 </div>
 
 <div id="test-scherm" class="scherm" hidden>
- <div class="doos test-doos">
+ <div class="doos">
   <h2>Motoren testen</h2>
-  <div id="test-slot" class="blok"><span id="test-slot-tekst"></span><button id="test-uitzetten">MOTIO uitzetten</button></div>
-  <p id="test-uitleg">Dit start het <b>testprogramma</b> voor de motoren. Zolang het open is, geeft MOTIO de motoren vrij.
-   Sluit het testprogramma met <b>Afsluiten</b> om hier terug te komen.</p>
-  <p id="test-bezig" hidden><b>Het testprogramma wordt geopend…</b><br>Druk daar op <b>Afsluiten</b> om terug te keren naar MOTIO.</p>
-  <button id="test-start">▶ Start testprogramma</button>
+  <p id="test-uitleg"></p>
+  <button id="test-start" class="groen">▶ Start testprogramma</button>
   <button id="test-sluit">Annuleren</button>
  </div>
 </div>
@@ -2811,8 +2360,9 @@ const $=id=>document.getElementById(id);
 const AXES=['A','B','C'],TAU=Math.PI*2;
 const P=window.MotioPatterns;
 const KAL=%KALIBRATIE%;          // maten van de echte machine (motio_kalibratie.json)
-let SNELHEID=%SNELHEID%;          // tempo t.o.v. de simulator
+const SNELHEID=%SNELHEID%;         // tempo t.o.v. de simulator
 const HARDWARE=%PULS_CONFIG%;
+Object.assign(P.WOORD,HARDWARE.woord);   // tempo van woorden (WOORD in de Python-code)
 const rpm=r=>r*SNELHEID;
 // Grenzen voor de simulator: tempo k, maar nooit boven wat elke motor zonder trillen aankan
 // (MOTOR_GRENZEN in de Python-code, met 10 % marge voor de regeling).
@@ -2827,13 +2377,10 @@ let sim;
 try{sim=new window.MotioSimulation.Simulation({...window.MotioGeometry.DEFAULT_CONFIG,...KAL,...SNEL});}
 catch(e){sim=new window.MotioSimulation.Simulation({...window.MotioGeometry.DEFAULT_CONFIG,...SNEL});}
 const paper=new window.MotioRenderers.PaperRenderer($('papier'));
-const STATUS={'POWER OFF':'UIT',INTERLOCK:'GESTOPT',HOMING:'NAAR HOME','NOT HOMED':'KLAAR VOOR START',
- BRAKING:'AFREMMEN',RUNNING:'TEKENT',PAUSED:'GEPAUZEERD',HOMED:'OP STARTPUNT',COMPLETE:'KLAAR ✓'};
 let pi=null,piFout='',bezig=false,afgesloten=false,geenAntwoordSinds=0,piTijd=0,laatsteZend=0;
-let stopBezig=false,stopGeneratie=0,hervatNodig=false;
-let woord=sim.config.wordText||'MOTIO';
-let tempo=1,starten=0,uitzetten=0;
-let rekenTijd=performance.now()/1000;   // wanneer de simulator de huidige stand berekende
+let stopBezig=false,stopGeneratie=0;
+let starten=0;            // 1 = starten (of verder), 2 = onderweg naar het startpunt van het patroon
+let gestopt=false;        // gestopt met de STOP-knop (geen storing)
 
 // ---------- vaste home: pen in het midden van het papier, plateau op 0° ----------
 const D=window.MotioGeometry.DEFAULT_CONFIG;
@@ -2846,15 +2393,27 @@ function berekenHome(cfg){
  HOME_PEN=pen;VASTE_HOME={A:ik.q.A,B:ik.q.B,C:0};return true;
 }
 berekenHome(sim.config);
-const hoekVerschil=v=>Math.abs((((v+Math.PI)%TAU)+TAU)%TAU-Math.PI);
-const inHome=()=>AXES.every(k=>hoekVerschil(sim.q[k]-VASTE_HOME[k])<1e-3);
 function zetInHome(){sim.q={...VASTE_HOME};sim.setPose(window.MotioMechanics.inspect(sim.config,sim.q));}
+// ---------- schermen: menu → kies → klaarzetten → teken → menu ----------
+// De motoren staan alleen aan tijdens het scherm 'teken'. Elke tekening begint dus met de
+// pen met de hand in het midden: altijd dezelfde stappen en altijd de juiste startstand.
+let scherm='menu',paneel='patroon',schermSinds=0;
+function toonScherm(naam){
+ scherm=naam;schermSinds=performance.now();
+ $('menu').hidden=naam!=='menu';$('klaarzetten').hidden=naam!=='klaarzetten';
+ $('werkblad').hidden=naam!=='kies'&&naam!=='teken';$('onder').hidden=naam!=='kies';
+ const open=naam==='teken'?'teken':paneel;
+ for(const p of ['patroon','woord','zelf','kruis','teken'])$('paneel-'+p).hidden=p!==open;
+ $('kies-melding').hidden=true;$('knop-bak').hidden=naam!=='teken';zetBak(false);
+ const stap={menu:0,kies:0,klaarzetten:1,teken:2}[naam];
+ [...$('stappen').children].forEach((li,i)=>{li.className=i===stap?'nu':i<stap?'gedaan':'';});
+ toon();
+}
 
 // ---------- verbinding met de motoren (elke 40 ms) ----------
-const motorHoek=k=>sim.geometry[k].motorSign*sim.geometry[k].ratio*sim.q[k];
-const motorSnelheid=k=>sim.geometry[k].motorSign*sim.geometry[k].ratio*sim.velocity[k];
-function uit(reden){starten=0;uitzetten=0;sim.trip(reden);sim.powered=false;
- sim.message=reden+' · zet de pen met de hand in het midden en druk AAN';}
+const motorHoek=k=>fac(k)*sim.q[k];
+function uit(reden){starten=0;rit=null;gestopt=false;sim.trip(reden);sim.powered=false;}
+function motorenUit(){starten=0;rit=null;if(sim.powered){sim.halt();sim.power();}}
 async function zend(){
  if(bezig||afgesloten||stopBezig)return;
  // tijdens een rit speelt de Pi zelf af: dan maar 5 keer per seconde vragen hoe het gaat,
@@ -2862,120 +2421,67 @@ async function zend(){
  if(rit&&performance.now()-laatsteZend<200)return;
  laatsteZend=performance.now();bezig=true;
  const generatie=stopGeneratie;
- const assen={};for(const k of AXES)assen[k]=[motorHoek(k),motorSnelheid(k)*tempo];
+ const assen={};for(const k of AXES)assen[k]=[motorHoek(k),0];
  try{
   const res=await fetch('/api/motoren',{method:'POST',signal:AbortSignal.timeout(1000),headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({aan:sim.powered,assen,t:rekenTijd,sync:false,hervat:hervatNodig?pi?.stop_nummer:null})});
+   body:JSON.stringify({aan:sim.powered,assen,t:performance.now()/1000,sync:false})});
   if(generatie!==stopGeneratie)return;
   if(!res.ok)throw Error('HTTP '+res.status);
   const antwoord=await res.json();
   if(generatie!==stopGeneratie)return;
   pi=antwoord;piFout='';geenAntwoordSinds=0;piTijd=performance.now();
-  if(!pi.vasthouden)hervatNodig=false;
   if(pi.fout&&sim.powered)uit(pi.fout);
  }catch(e){
   if(generatie!==stopGeneratie)return;
-  // één trage of gemiste beurt is geen probleem (het scherm kan even druk zijn met rekenen);
-  // pas als de Pi een hele tijd niet antwoordt, is de verbinding echt weg
+  // één gemiste beurt is geen probleem; pas na 3 s zonder antwoord is de verbinding echt weg
   const nu=performance.now();if(!geenAntwoordSinds)geenAntwoordSinds=nu;
   if(nu-geenAntwoordSinds<3000)return;          // de Pi bewaakt zelf: stopt als er tijdens een beweging niets komt
-  pi=null;piFout='Geen verbinding met de motoren · start het programma op de Pi opnieuw';
+  pi=null;piFout='Geen verbinding met de motoren · start het programma opnieuw';
   if(sim.powered)uit('Verbinding met de motoren verloren');
  }finally{bezig=false;}
 }
 setInterval(zend,40);
 
-// ---------- patroon kiezen ----------
+// ---------- kiezen ----------
+// Zwaar rekenwerk (tempo en veiligheid) gebeurt net na de aanraking, zodat het scherm
+// meteen reageert. nuAf() rekent wat nog wacht onmiddellijk uit.
+let kiesFout='',wachtTimer=0,wachtFn=null;
+function plan(fn,ms){clearTimeout(wachtTimer);wachtFn=fn;wachtTimer=setTimeout(nuAf,ms);}
+function nuAf(){clearTimeout(wachtTimer);const fn=wachtFn;wachtFn=null;if(fn)fn();}
 function kies(config){
- if(sim.running||sim.homing||sim.stopping)return 'Pauzeer eerst de tekening';
- if(rit)annuleerRit();                          // gepauzeerde rit loslaten
- const q={...sim.q},powered=sim.powered;
- try{sim.configure(config);}catch(e){return e.message;}
- sim.powered=powered;sim.q=q;sim.setPose(window.MotioMechanics.inspect(sim.config,q));
- sim.message=naam()+' staat klaar · druk '+(powered?'START':'AAN en daarna START');
- if(Math.abs(sim.config.rpmC)<Math.abs(config.rpmC)-1e-6)sim.message+=' · tempo begrensd door de motoren';
- tekenPatronen();vorigPapier='';return '';   // papier altijd opnieuw tekenen
+ const q={...sim.q};
+ try{sim.configure({...sim.config,...config});kiesFout='';}catch(e){kiesFout=e.message;}
+ sim.q=q;sim.setPose(window.MotioMechanics.inspect(sim.config,q));vorigPapier='';
 }
-const naam=()=>sim.pattern?(sim.pattern.id==='word'?sim.config.wordText:sim.pattern.name):'Geen patroon';
-function tekenPatronen(){
- const vak=$('patronen');vak.innerHTML='';
- for(const p of P.list){
-  const b=document.createElement('button');b.className='patroon';
-  b.setAttribute('aria-pressed',String(sim.pattern?.id===p.id));
-  b.innerHTML=P.svg(sim.geometry,P.preview(sim.config,p),p.name)+'<b>'+p.name+'</b><small>'+p.detail+'</small>';
-  b.onclick=()=>{const fout=kies({...sim.config,patternId:p.id,rpmC:-rpm(p.rpm)});if(fout)sim.message=fout;};
-  vak.append(b);
- }
+const naam=()=>!sim.pattern?'':sim.pattern.id==='word'?sim.config.wordText:sim.pattern.name;
+const svgVan=(p,extra={})=>P.svg(sim.geometry,P.preview({...sim.config,...extra},p),p.name);
+function kiesPatroon(id){
+ for(const b of $('patronen').children)b.setAttribute('aria-pressed',String(b.dataset.id===id));
+ plan(()=>kies({patternId:id,rpmC:-rpm(P.get(id).rpm)}),30);
+}
+for(const p of P.list){
+ const b=document.createElement('button');b.className='patroon';b.dataset.id=p.id;
+ b.innerHTML=svgVan(p)+'<b>'+p.name+'</b><small>'+p.detail+'</small>';
+ b.onclick=()=>kiesPatroon(p.id);$('patronen').append(b);
 }
 
-// ---------- tempo (alleen vóór of na een tekening) ----------
-const toonTempo=()=>{$('tempo-waarde').textContent='× '+String(+SNELHEID.toFixed(2)).replace('.',',');};
-function zetTempo(nieuw){
- nieuw=Math.round(Math.min(4,Math.max(.5,nieuw))*4)/4;const oud=SNELHEID;
- if(nieuw===oud)return;
- if(sim.running||sim.homing||sim.stopping){sim.message='Pauzeer of stop eerst de tekening';return;}
- if(sim.time&&!sim.patternComplete){sim.message='Tempo wijzigen kan alleen vóór de tekening (of na WIS)';return;}
- const f=nieuw/oud,c=sim.config;SNELHEID=nieuw;
- const fout=kies({...c,...snelGrenzen(nieuw),rpmA:c.rpmA*f,rpmB:c.rpmB*f,rpmC:c.rpmC*f});
- if(fout){SNELHEID=oud;sim.message='Tempo niet gewijzigd: '+fout;}
- else sim.message='Tempo × '+String(nieuw).replace('.',',')+' · '+naam()+' duurt ≈ '+mmss(duur());
- toonTempo();
-}
-$('tempo-min').onclick=()=>zetTempo(SNELHEID-.25);
-$('tempo-plus').onclick=()=>zetTempo(SNELHEID+.25);
-toonTempo();
-
-// ---------- eigen woord ----------
-function tekenWoord(){
- $('woord-tekst').textContent=woord;$('woord-gebruik').disabled=!woord;
- $('woord-voorbeeld').innerHTML=woord?P.svg(sim.geometry,P.preview({...sim.config,wordText:woord},P.get('word')),woord):'';
+// eigen woord: elke letter verschijnt meteen op de schijf
+let woord='';
+function tekenWoord(ms=600){
+ $('woord-tekst').textContent=woord;kiesFout='';
+ sim.patternPreview=woord?P.preview({...sim.config,wordText:woord},P.get('word')):[];vorigPapier='';
+ plan(()=>kies(woord?{patternId:'word',wordText:woord,rpmC:-rpm(P.get('word').rpm)}:{patternId:''}),ms);
 }
 for(const t of [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ','⌫']){
  const b=document.createElement('button');b.textContent=t;if(t==='⌫')b.className='wis';
- b.onclick=()=>{woord=t==='⌫'?woord.slice(0,-1):(woord+t).slice(0,8);tekenWoord();};
+ b.onclick=()=>{
+  if(t!=='⌫'&&woord.length>=8)return;           // langer past niet; de teller toont 8/8
+  woord=t==='⌫'?woord.slice(0,-1):woord+t;tekenWoord();toon();
+ };
  $('toetsen').append(b);
 }
-$('woord-gebruik').onclick=()=>{
- const fout=kies({...sim.config,patternId:'word',wordText:woord,rpmC:-rpm(P.get('word').rpm)});
- if(fout)sim.message=fout;
-};
 
-// ---------- motoren testen: het losse testprogramma (Afsluiten → code 9999) ----------
-// MOTIO geeft de pinnen vrij, start motio_drivertest.py en neemt de motoren terug zodra
-// je het testprogramma sluit. MOTIO moet daarvoor UIT staan.
-let serviceGestart=false,serviceWacht=0;
-async function startTest(){
- try{
-  const res=await fetch('/api/servicetest',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-  const a=await res.json();
-  if(!a.ok){sim.message=a.fout;toonTest();return;}
-  serviceGestart=true;serviceWacht=a.nummer;
-  sim.message='Testprogramma gestart · sluit het met Afsluiten om terug te keren';
- }catch(e){sim.message='Geen verbinding met de server';}
- toonTest();
-}
-$('test-start').onclick=startTest;
-$('test-sluit').onclick=()=>{$('test-scherm').hidden=true;};
-$('test-uitzetten').onclick=()=>{if(sim.powered){uitzetten=1;starten=0;sim.message='Afremmen, daarna uit…';}};
-function toonTest(){
- const loopt=!!pi?.servicetest,vrij=!!pi&&!sim.powered;
- if(serviceGestart&&serviceWacht&&(pi?.serviceklaar||0)>=serviceWacht){   // testprogramma is afgesloten
-  serviceGestart=false;serviceWacht=0;$('test-scherm').hidden=true;
-  sim.message=pi?.servicemelding||'Testprogramma gesloten · MOTIO heeft de motoren weer';return;
- }
- const bezigNu=loopt||serviceGestart;
- $('test-slot').hidden=vrij||bezigNu;
- $('test-slot-tekst').innerHTML=!pi?'Geen verbinding met de motoren.':'MOTIO staat <b>AAN</b>. Zet MOTIO eerst <b>UIT</b>.';
- $('test-uitzetten').hidden=!pi||!sim.powered;
- $('test-uitleg').hidden=bezigNu;$('test-bezig').hidden=!bezigNu;
- $('test-start').hidden=bezigNu;$('test-start').disabled=!vrij;
- $('test-sluit').hidden=bezigNu;
-}
-
-// ---------- zelf een patroon maken: een paar grote keuzes, meteen een voorbeeld ----------
-// De pen blijft op de veilige tekenroute (heen en weer tussen binnen en buiten) terwijl
-// het papier draait, dus een eigen patroon kan nooit tegen de bak lopen. Het tempo
-// wordt bij Gebruik vanzelf begrensd tot wat de motoren veilig aankunnen.
+// zelf maken: de pen blijft op de veilige tekenroute, dus een eigen patroon kan nooit tegen de bak lopen
 const zelf={aantal:5,grootte:'groot',midden:'open',verweven:'nee'};
 const BUITEN={klein:55,middel:75,groot:90};
 function zelfProfiel(){
@@ -2985,55 +2491,51 @@ function zelfProfiel(){
  return {name:'Mijn patroon',detail:zelf.aantal+' blaadjes'+(rondes>1?' · verweven':''),
   min:binnen/R,max:buiten/R,frequency:zelf.aantal+(rondes>1?1/rondes:0),turns:rondes,rpm:3};
 }
-let zelfTimer=0;
-function tekenZelf(toepassen=true){
+function tekenZelf(){
  $('zelf-aantal').textContent=zelf.aantal;
- for(const g of document.querySelectorAll('#tab-zelf .keuze'))
+ for(const g of document.querySelectorAll('#paneel-zelf .keuze'))
   for(const b of g.querySelectorAll('button'))b.setAttribute('aria-pressed',String(zelf[g.dataset.zet]===b.dataset.v));
- if(!toepassen)return;
- clearTimeout(zelfTimer);zelfTimer=setTimeout(()=>{   // meteen op het grote papier
-  P.setEigen(zelfProfiel());
-  const fout=kies({...sim.config,patternId:'eigen',rpmC:-rpm(3)});
-  $('zelf-uitleg').textContent=fout?fout:'Staat links op het papier · duurt ≈ '+mmss(duur());
-  sim.message=fout||'Mijn patroon staat klaar · druk '+(sim.powered?'START':'AAN en daarna START');
- },120);
+ plan(()=>{P.setEigen(zelfProfiel());kies({patternId:'eigen',rpmC:-rpm(3)});},120);
 }
-// Tabblad openen toont je patroon meteen, behalve als er een tekening bezig of gepauzeerd is.
-const magZelfTonen=()=>!sim.running&&!sim.homing&&!sim.stopping&&!(sim.time>0&&!sim.patternComplete);
 $('zelf-min').onclick=()=>{zelf.aantal=Math.max(2,zelf.aantal-1);tekenZelf();};
 $('zelf-plus').onclick=()=>{zelf.aantal=Math.min(12,zelf.aantal+1);tekenZelf();};
-for(const g of document.querySelectorAll('#tab-zelf .keuze'))
+for(const g of document.querySelectorAll('#paneel-zelf .keuze'))
  for(const b of g.querySelectorAll('button'))b.onclick=()=>{zelf[g.dataset.zet]=b.dataset.v;tekenZelf();};
 
-// ---------- testpatroon ----------
-$('knop-kruis').onclick=()=>{
- const fout=kies({...sim.config,patternId:'kruis',rpmC:-rpm(2)});
- sim.message=fout||'Testpatroon klaar: + met 4 lijnen van 90 mm · druk '+(sim.powered?'START':'AAN en daarna START');
+// hoofdmenu
+P.setEigen(zelfProfiel());
+const PLAATJE={patroon:()=>svgVan(P.get('openRosette')),woord:()=>svgVan(P.get('word'),{wordText:'MOTIO'}),zelf:()=>svgVan(P.get('eigen'))};
+for(const b of document.querySelectorAll('[data-kies]')){
+ const soort=b.dataset.kies;if(PLAATJE[soort])b.querySelector('div').innerHTML=PLAATJE[soort]();
+ b.onclick=()=>{                                // altijd met een schone schijf beginnen
+  paneel=soort;kiesFout='';sim.clearTrace();sim.patternPreview=[];sim.pattern=null;zetInHome();vorigPapier='';
+  if(soort==='patroon')kiesPatroon('flower5');
+  else if(soort==='woord'){woord='';tekenWoord(30);}
+  else if(soort==='zelf')tekenZelf();
+  else plan(()=>kies({patternId:'kruis',rpmC:-rpm(2)}),30);
+  toonScherm('kies');$('patronen').scrollTop=0;
+ };
+}
+$('knop-terug').onclick=()=>{clearTimeout(wachtTimer);wachtFn=null;toonScherm('menu');};
+$('knop-teken').onclick=()=>{
+ nuAf();if(!pi||!sim.pattern||kiesFout){toon();return;}
+ $('home-beeld').innerHTML=homeSVG(sim);toonScherm('klaarzetten');
 };
 
-// ---------- AAN ----------
-$('knop-aan').onclick=()=>{
- starten=0;
- if(!sim.powered){if(pi){$('home-beeld').innerHTML=homeSVG(sim);$('home-scherm').hidden=false;}}
- else{uitzetten=1;sim.message='Afremmen, daarna uit…';}
+// ---------- klaarzetten ----------
+// De startknop werkt pas na 1 s: zo kan dubbel tikken op 'Volgende' de motoren nooit starten.
+const magStarten=()=>!!pi&&!pi.aan&&!pi.fout&&!pi.servicetest&&performance.now()-schermSinds>1000;
+$('home-nee').onclick=()=>toonScherm('kies');
+$('home-ja').onclick=()=>{
+ if(!magStarten())return;
+ gestopt=false;zetInHome();sim.power();starten=1;toonScherm('teken');
 };
-$('home-ja').onclick=async()=>{
- $('home-scherm').hidden=true;
- if(sim.powered||!pi)return;
- zetInHome();sim.power();
- sim.message='Motoren aan · kies een patroon en druk START';
-};
-$('home-nee').onclick=()=>{
- $('home-scherm').hidden=true;
- sim.message='Draai de krukken met de hand tot de pen in het midden staat · druk dan AAN';
-};
-// HOME midden in een tekening (gepauzeerd of gestopt): eerst waarschuwen, want de tekening gaat verloren.
-// ---------- ritten: de Pi speelt de beweging zelf af (zoals het testprogramma) ----------
-// Bij START en HOME rekent het scherm de hele beweging vooraf uit: een tabel met de hoek
-// van elke motor, om de 20 ms. De Pi speelt die tabel af met zijn eigen klok, dus een druk
-// scherm kan de motoren niet meer laten haperen. Het scherm volgt daarna wat de Pi doet.
+
+// ---------- ritten: de Pi speelt de beweging zelf af ----------
+// Het scherm rekent de hele beweging vooraf uit: een tabel met de hoek van elke motor, om de
+// 20 ms. De Pi speelt die af met zijn eigen klok, dus een druk scherm laat niets haperen.
 const RIT_DT=.02;
-let rit=null,ritBezig=false,ritId=0,homeNodig=false,uitPauze=false;
+let rit=null,ritBezig=false,ritId=0;
 const fac=k=>sim.geometry[k].motorSign*sim.geometry[k].ratio;
 function qUitTabel(r,t){
  const n=r.tabel.length-1,x=Math.max(0,Math.min(n,t/r.dt)),i=Math.min(Math.floor(x),Math.max(0,n-1)),f=x-i;
@@ -3068,7 +2570,7 @@ function maakPatroonRit(){
  const n=Math.max(1,Math.ceil(duur/RIT_DT)),dt=duur/n,tabel=[],C0=sim.q.C;
  let vorig=sim.pose;
  for(let i=0;i<=n;i++){
-  const nx=P.pose(cfg,p,P.timing(cfg,p,i*dt).phase,vorig);
+  const nx=P.stand(cfg,p,i===n?duur:i*dt,vorig);
   if(!nx.valid)return {fout:'Patroonstand onbereikbaar: '+nx.reason};
   vorig=nx.pose;
   const q={...nx.q,C:C0+nx.paperDelta};
@@ -3078,14 +2580,20 @@ function maakPatroonRit(){
  }
  return {soort:'patroon',dt,tabel,duur};
 }
+async function ritActie(actie){
+ const a=await ritPost({actie});
+ if(a.status){pi={...pi,...a.status};piTijd=performance.now();}
+}
 async function startRit(r){
- if(!r||r.fout){if(r?.fout)sim.message=r.fout;sim.homing=false;return false;}
+ const generatie=stopGeneratie;
+ if(!r||r.fout){if(!sim.fault)sim.trip(r?.fout||'Starten is niet gelukt');return false;}
  ritBezig=true;r.id=++ritId;
  try{
   const a=await ritPost({id:r.id,dt:r.dt,tabel:r.tabel});
-  if(!a.ok){sim.message=a.fout;sim.homing=false;return false;}
+  if(generatie!==stopGeneratie||!sim.powered)return false;   // intussen op STOP gedrukt
+  if(!a.ok){sim.trip(a.fout);return false;}
   rit=r;return true;
- }catch(e){sim.message='Geen verbinding met de motoren';sim.homing=false;return false;}
+ }catch(e){if(generatie===stopGeneratie)sim.trip('Geen verbinding met de motoren');return false;}
  finally{ritBezig=false;}
 }
 function ritVolgen(){                           // elk beeld: tonen wat de Pi afspeelt
@@ -3096,139 +2604,100 @@ function ritVolgen(){                           // elk beeld: tonen wat de Pi af
  const t=s.klaar?s.t:Math.min(rit.duur,s.t+s.rate*(performance.now()-piTijd)/1000);
  zetStand(qUitTabel(rit,t),true);
  if(rit.soort==='patroon'){
-  sim.patternTime=t;sim.time=Math.max(sim.time,t,.001);
-  sim.running=!s.klaar&&(s.rate>0||s.doel_rate>0);
-  sim.stopping=sim.running&&s.doel_rate===0;
-  if(!sim.running&&!s.klaar)sim.message='Gepauzeerd · START tekent verder';
+  sim.patternTime=t;sim.running=!s.klaar&&(s.rate>0||s.doel_rate>0);sim.stopping=sim.running&&s.doel_rate===0;
  }
  if(s.klaar)ritKlaar();
 }
 async function ritKlaar(){
- const r=rit;rit=null;
+ const r=rit,generatie=stopGeneratie;rit=null;
  zetStand(qUitTabel(r,r.duur),true);
- try{await ritPost({actie:'los'});}catch(e){}
- if(r.soort==='home'){
-  sim.homing=false;sim.homingFixed=false;
-  if(r.vast){sim.homed=false;sim.message='In vaste home';}
-  else{sim.homed=true;sim.time=0;sim.patternTime=0;sim.patternComplete=false;sim.patternCOrigin=sim.q.C;sim.message='Op het startpunt';}
-  if(starten===2)starten=1;
- }else{
-  sim.recordTrace(true);sim.halt();sim.patternComplete=true;sim.patternTime=r.duur;
+ if(r.soort==='patroon'){
+  sim.recordTrace(true);sim.halt();sim.patternComplete=true;sim.patternTime=r.duur;klaarSinds=performance.now();
+  return;
  }
+ try{await ritPost({actie:'los'});}catch(e){}
+ if(generatie!==stopGeneratie||!sim.powered)return;
+ sim.homing=false;sim.homed=true;sim.patternTime=0;sim.patternCOrigin=sim.q.C;starten=1;
 }
-async function annuleerRit(){                   // alleen als de rit stilstaat (gepauzeerd)
- if(!rit)return;
- const s=pi?.rit,q=s?qUitTabel(rit,s.t):sim.q;
- rit=null;
- try{await ritPost({actie:'annuleer'});}catch(e){}
- sim.halt();zetStand(q,false);
+// Na de tekening even laten uitlopen en dan de motoren vrijgeven, zodat je het blad kan wisselen.
+let klaarSinds=0;
+function naTekening(){if(sim.powered&&sim.patternComplete&&performance.now()-klaarSinds>1500)motorenUit();}
+async function startVolgorde(){
+ if(!starten||ritBezig)return;
+ if(!sim.powered){starten=0;return;}
+ if(!pi?.aan||pi.vasthouden||starten===2)return;   // wacht op de motoren of op het startpunt
+ if(rit){                                       // gepauzeerde tekening: zacht verder
+  ritBezig=true;
+  try{await ritActie('verder');}catch(e){}
+  finally{ritBezig=false;}
+  starten=0;return;
+ }
+ if(!sim.homed){                                // eerst naar het startpunt van het patroon
+  starten=2;
+  if(!await startRit(maakHomeRit(null)))starten=0;
+  return;
+ }
+ if(await startRit(maakPatroonRit()))sim.running=true;
+ starten=0;
 }
 
-// ---------- hoofdknoppen ----------
-const halfKlaar=()=>!!sim.pattern&&sim.time>0&&!sim.patternComplete;
-async function naarHome(){
- starten=0;
- if(rit){if(pi?.rit&&pi.rit.rate>0&&!pi.rit.klaar){sim.message='Pauzeer eerst';return;}await annuleerRit();}
- sim.time=0;sim.patternTime=0;                 // de afgebroken tekening telt niet meer
- if(pi?.vasthouden)hervatNodig=true;           // na STOP: de Pi moet ook echt meerijden
- homeNodig=true;sim.message='Naar HOME…';
+// ---------- tijdens het tekenen ----------
+function fase(){
+ if(sim.patternComplete)return 'klaar';
+ if(sim.fault)return gestopt?'gestopt':'fout';
+ if(rit?.soort!=='patroon')return 'start';
+ if(sim.stopping)return 'remt';
+ return sim.running||starten||pi?.rit?.id!==rit.id?'teken':'pauze';
 }
-function homeVolgorde(){
- if(!homeNodig||ritBezig||rit)return;
- if(!sim.powered){homeNodig=false;return;}
- if(!pi?.aan||pi.vasthouden)return;            // wacht tot de Pi bevestigt (bv. na STOP)
- homeNodig=false;
- startRit(maakHomeRit(VASTE_HOME));
-}
-$('knop-home').onclick=()=>{if(halfKlaar())$('stop-scherm').hidden=false;else naarHome();};
-$('stop-nee').onclick=()=>{$('stop-scherm').hidden=true;sim.message='Tekening blijft gepauzeerd · druk START om verder te tekenen';};
-$('stop-ja').onclick=()=>{$('stop-scherm').hidden=true;naarHome();};
-$('knop-pauze').onclick=async()=>{
- starten=0;
- if(rit){sim.message='Zacht afremmen…';try{await ritPost({actie:'pauze'});}catch(e){}}
- else sim.pause();
-};
-$('knop-wis').onclick=()=>{sim.clearTrace();sim.message='Tekening gewist op het scherm';};
-$('noodstop').onclick=async()=>{
- if(!sim.powered)return;
- if(stopBezig)return;
- stopBezig=true;stopGeneratie++;hervatNodig=false;starten=0;uitzetten=0;homeNodig=false;rit=null;
- sim.trip('STOP · motoren houden vast · START gaat opnieuw naar het startpunt');
+$('knop-pauze').onclick=async()=>{try{await ritActie('pauze');}catch(e){}};
+$('knop-verder').onclick=()=>{starten=1;};
+$('knop-stop').onclick=()=>{if(fase()==='pauze')$('stop-scherm').hidden=false;else noodstop();};
+$('stop-nee').onclick=()=>{$('stop-scherm').hidden=true;};
+$('stop-ja').onclick=()=>{$('stop-scherm').hidden=true;motorenUit();toonScherm('menu');};
+$('knop-menu').onclick=()=>{motorenUit();toonScherm('menu');};
+async function noodstop(){
+ if(!sim.powered||stopBezig)return;
+ stopBezig=true;stopGeneratie++;starten=0;rit=null;gestopt=true;
+ sim.trip('STOP');toon();
  try{
   const res=await fetch('/api/stop',{method:'POST',signal:AbortSignal.timeout(300),headers:{'Content-Type':'application/json'},body:'{}'});
   if(!res.ok)throw Error('HTTP '+res.status);
-  pi=await res.json();piFout='';
+  pi={...pi,...await res.json()};piFout='';
   if(pi.fout||!pi.aan){uit(pi.fout||'Motoren uit');return;}
   const q={};for(const k of AXES)q[k]=pi.motoren[k].hoek/fac(k);
   zetStand(q,false);
  }catch(e){uit('Geen bevestiging van STOP');}
  finally{stopBezig=false;}
-};
-function uitVolgorde(){
- if(!uitzetten)return;
- if(!sim.powered){uitzetten=0;uitPauze=false;return;}
- if(rit){                                       // eerst zacht stoppen, dan pas uit
-  const s=pi?.rit;
-  if(!uitPauze){uitPauze=true;ritPost({actie:'pauze'}).catch(()=>{});}
-  if(s&&s.rate>0&&!s.klaar)return;
-  rit=null;
- }
- if(sim.running&&!sim.stopping)sim.pause();
- if(sim.running||sim.stopping)return;
- uitzetten=0;uitPauze=false;sim.halt();sim.power();
- sim.message='Uit · krukken vrij: zet de pen met de hand in het midden en druk AAN';
 }
-let klaarGemeld=false;
-function naTekening(){
- if(!sim.patternComplete){klaarGemeld=false;return;}
- if(klaarGemeld)return;
- klaarGemeld=true;
- sim.message=naam()+' is klaar ✓ · voor de beste nauwkeurigheid: UIT, pen met de hand in het midden, AAN';
-}
-$('knop-start').onclick=()=>{
- if(!sim.powered||stopBezig)return;
- if(pi?.vasthouden)hervatNodig=true;
- starten=1;sim.message='Starten…';
-};
-async function startVolgorde(){
- if(!starten||ritBezig)return;
- if(!sim.powered){starten=0;return;}
- if(!pi?.aan||pi.vasthouden)return;            // wacht op AAN, of op hervatten na STOP
- if(rit){                                       // gepauzeerde tekening: zacht verder
-  if(rit.soort==='patroon'&&pi.rit&&pi.rit.doel_rate===0){
-   ritBezig=true;
-   try{await ritPost({actie:'verder'});sim.message=naam()+' · tekent verder';}catch(e){}
-   finally{ritBezig=false;}
-   starten=0;
-  }
-  return;
- }
- if(starten===2)return;                         // wacht tot de Pi op het startpunt staat
- if(sim.homed&&!sim.fault&&!sim.patternComplete){
-  const r=maakPatroonRit();
-  if(await startRit(r)){
-   sim.running=true;sim.stopping=false;sim.time=.001;sim.patternTime=0;
-   sim.message=naam()+' · de Pi tekent zelf · '+P.motion(sim.pattern);
-  }
-  starten=0;return;
- }
- const r=maakHomeRit(null);                     // eerst naar het startpunt van het patroon
- starten=(r&&await startRit(r))?2:0;
-}
-$('knop-voorbeeld').onclick=()=>{sim.showPreview=!sim.showPreview;vorigPapier='';};
 let toonBak=false;
 function zetBak(aan){
  toonBak=aan;$('bak').hidden=!aan;$('papier').style.visibility=aan?'hidden':'';
- $('knop-bak').setAttribute('aria-pressed',String(aan));$('knop-voorbeeld').hidden=aan;vorigPapier='';
+ $('knop-bak').setAttribute('aria-pressed',String(aan));vorigPapier='';
 }
 $('knop-bak').onclick=()=>zetBak(!toonBak);
-for(const tab of document.querySelectorAll('#tabs button'))tab.onclick=()=>{
- for(const t of document.querySelectorAll('#tabs button')){
-  const aan=t===tab;t.setAttribute('aria-selected',String(aan));$('tab-'+t.dataset.tab).hidden=!aan;
+
+// ---------- motoren testen: het losse testprogramma (Afsluiten → code 9999) ----------
+let serviceGestart=false,serviceWacht=0,testFout='';
+async function startTest(){
+ testFout='';
+ try{
+  const res=await fetch('/api/servicetest',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+  const a=await res.json();
+  if(a.ok){serviceGestart=true;serviceWacht=a.nummer;}else testFout=a.fout;
+ }catch(e){testFout='Geen verbinding met de server';}
+ toonTest();
+}
+$('test-start').onclick=startTest;
+$('test-sluit').onclick=()=>{$('test-scherm').hidden=true;};
+function toonTest(){
+ if(serviceGestart&&serviceWacht&&(pi?.serviceklaar||0)>=serviceWacht){   // testprogramma is afgesloten
+  serviceGestart=false;serviceWacht=0;testFout=pi.servicemelding||'';$('test-scherm').hidden=!testFout;
  }
- if(tab.dataset.tab==='zelf'&&magZelfTonen())tekenZelf();
- toon();
-};
+ const loopt=!!pi?.servicetest||serviceGestart;
+ $('test-uitleg').textContent=loopt?'Het testprogramma is open. Druk daar op Afsluiten om terug te keren naar MOTIO.':
+  testFout||(pi?'Start het testprogramma voor de motoren. Sluit het met Afsluiten om hier terug te komen.':'Geen verbinding met de motoren.');
+ $('test-start').hidden=$('test-sluit').hidden=loopt;$('test-start').disabled=!pi;
+}
 
 // ---------- bovenaanzicht van de bak ----------
 const WEERGAVE_DRAAI=-116.6;
@@ -3326,9 +2795,9 @@ for(const t of ['1','2','3','4','5','6','7','8','9','✕','0','⌫']){
 $('knop-exit').onclick=()=>{code='';toonCode();$('exit-melding').textContent='';$('exit-scherm').hidden=false;};
 const TEST_CODES=%TESTCODE%;
 $('exit-ok').onclick=async()=>{
- if(TEST_CODES.includes(code)){   // testprogramma: meteen openen als MOTIO uit staat
+ if(TEST_CODES.includes(code)){
   code='';$('exit-scherm').hidden=true;$('test-scherm').hidden=false;
-  if(pi&&!sim.powered)startTest();else toonTest();
+  if(pi)startTest();else toonTest();
   return;
  }
  try{
@@ -3347,87 +2816,65 @@ function tekenHomeMarkering(s){
  const x=ox+(h.x+pp.radius)*schaal,y=oy+(h.y+pp.radius)*schaal;
  ctx.save();ctx.strokeStyle='#5fd4dc';ctx.fillStyle='#5fd4dc';ctx.lineWidth=2;
  ctx.beginPath();ctx.arc(x,y,8,0,TAU);ctx.stroke();
- ctx.font='bold 11px system-ui,sans-serif';ctx.fillText('HOME',x+11,y-8);ctx.restore();
+ ctx.font='bold 11px system-ui,sans-serif';ctx.fillText('MIDDEN',x+11,y-8);ctx.restore();
 }
-const fmt=(v,d=1)=>Number.isFinite(v)?v.toFixed(d).replace('.',','):'—';
 const mmss=s=>{s=Math.max(0,Math.round(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');};
-const vertaal=m=>String(m||'').replace('Play hervat','START hervat').replace('INTERLOCK · ','Gestopt · ').replace('Reset → Home om opnieuw te tekenen','WIS en START om opnieuw te tekenen');
 function duur(){try{return sim.pattern?P.timing(sim.config,sim.pattern,0).duration:0;}catch(e){return 0;}}
+function toonTeken(){
+ const f=fase(),totaal=duur(),deel=f==='klaar'?1:totaal&&rit?.soort==='patroon'?Math.min(1,sim.patternTime/totaal):0;
+ const bezigMet=['teken','remt','pauze'].includes(f),nog='Nog '+mmss(totaal-sim.patternTime);
+ const [ikoon,titel,tekst]={
+  start:['','Even wachten…','De pen gaat naar het startpunt. Blijf van de machine af.'],
+  teken:['',naam()+' wordt getekend',nog+' · blijf van de machine af'],
+  remt:['','Even wachten…','De machine stopt rustig'],
+  pauze:['','Pauze',nog+' · druk op VERDER om verder te tekenen'],
+  klaar:['✓','Klaar!','Til de pen op en neem je tekening weg.'],
+  gestopt:['■','Gestopt','Druk op Hoofdmenu om opnieuw te beginnen.'],
+  fout:['!','Er ging iets mis',sim.fault]}[f];
+ const stil=['klaar','gestopt','fout'].includes(f);
+ $('paneel-teken').className='paneel '+(f==='klaar'?'klaar':stil?'fout':'');
+ $('teken-ikoon').hidden=!ikoon;$('teken-ikoon').textContent=ikoon;
+ $('teken-titel').textContent=titel;$('teken-tekst').textContent=tekst;
+ $('teken-procent').hidden=$('voortgang').hidden=!bezigMet;
+ $('teken-procent').textContent=Math.floor(deel*100)+' %';$('voortgang-balk').style.width=deel*100+'%';
+ $('knop-pauze').hidden=f!=='teken'&&f!=='remt';$('knop-pauze').disabled=f==='remt';
+ $('knop-verder').hidden=f!=='pauze';
+ $('knop-stop').hidden=stil;$('knop-menu').hidden=!stil;$('knop-menu').disabled=stopBezig;
+ if(f!=='pauze')$('stop-scherm').hidden=true;
+ $('live').hidden=!toonBak;
+ if(toonBak)$('live').innerHTML=AXES.map(k=>{
+  const m=pi?.motoren?.[k],r=m?m.freq/HARDWARE.stappen_per_omw[k]*60:0;   // echte snelheid op de Pi
+  return '<div class="motor">Motor '+k+'<b>'+r.toFixed(1).replace('.',',')+'</b>tpm</div>';
+ }).join('');
+}
 function toon(){
- const s=sim,thuis=inHome(),t=pi?.test;
- const bezigMet=s.running||s.homing||s.stopping||starten>0||uitzetten>0;
- // status
- const st=$('status');
- st.textContent=pi?.servicetest?'TESTPROGRAMMA':s.homing?(s.homingFixed?'NAAR HOME':'NAAR START'):
-  s.powered&&!s.fault&&!s.running&&!s.stopping&&thuis?(s.patternComplete?'KLAAR ✓':'IN HOME'):STATUS[s.state]||s.state;
- st.className='pil '+(s.fault||!s.safe?'bad':s.running?'ok':s.homing||s.stopping||pi?.servicetest?'bezig':s.powered?'ok':'');
- const v=$('verbinding'),soorten=pi?[...new Set(Object.values(pi.motoren).map(m=>m.soort))]:[];
- const demo=soorten.includes('demo');
- v.className='pil '+(!pi?'bad':demo?'warn':'ok');
- v.textContent=!pi?'GEEN VERBINDING':demo?'DEMO · niets beweegt':'MOTOREN · 1/'+(pi.microstappen?.A||'?');
- // knoppen
- $('knop-aan').querySelector('span').textContent=s.powered?'UIT':'AAN';
- $('knop-aan').disabled=(!s.powered&&!pi)||uitzetten>0||!!pi?.servicetest;
- $('knop-start').disabled=!s.powered||bezigMet;
- $('knop-pauze').disabled=!s.running||s.stopping;
- $('knop-home').disabled=!s.powered||bezigMet||thuis;
- $('knop-wis').disabled=!s.trace.length;
- $('noodstop').disabled=!s.powered;
+ const demo=pi&&Object.values(pi.motoren).some(m=>m.soort==='demo'),storing=piFout||pi?.fout||'';
+ $('verbinding').hidden=!!pi&&!demo;$('verbinding').className='pil'+(pi?'':' bad');
+ $('verbinding').textContent=pi?'DEMO':'GEEN VERBINDING';
  if(pi?.servicetest&&$('test-scherm').hidden){$('test-scherm').hidden=false;serviceGestart=true;serviceWacht=(pi.serviceklaar||0)+1;}
- $('knop-aan').classList.toggle('volgende',!s.powered&&!!pi&&!pi.servicetest);
- $('knop-start').classList.toggle('volgende',s.powered&&!bezigMet&&!s.patternComplete&&!s.fault);
- // melding
- const fout=!!piFout||!!s.fault;
- $('bericht').className=fout?'fout':'';
- $('bericht-ikoon').textContent=fout?'!':'i';
- $('bericht-tekst').textContent=piFout||vertaal(s.message)+(tempo<.9&&(s.running||s.homing)?' · rekent aan '+Math.round(tempo*100)+' %':'');
- // papier
- const totaal=duur(),gestart=!!s.pattern&&(s.running||s.stopping||s.time>0||s.patternComplete);
- const f=s.patternComplete?1:gestart&&totaal?Math.min(1,s.patternTime/totaal):0;
- $('patroon-naam').textContent=toonBak?'Bovenaanzicht':naam();
- $('duur').textContent=toonBak||!s.pattern?'':s.patternComplete?'klaar ✓':gestart?Math.round(f*100)+' % · nog '+mmss(totaal-s.patternTime):'duurt ≈ '+mmss(totaal);
- $('voortgang').hidden=!gestart||toonBak;$('voortgang-balk').style.width=(f*100)+'%';
- $('knop-voorbeeld').setAttribute('aria-pressed',String(!!s.showPreview));
- const doek=$('papier');
- const sleutel=[s.trace.length,s.q.A,s.q.B,s.q.C,s.showPreview,s.pattern?.id,s.config.wordText,doek.clientWidth,doek.clientHeight].join();
- if(toonBak)$('bak').innerHTML=bakSVG(s);
- else if(sleutel!==vorigPapier){paper.render(s);tekenHomeMarkering(s);vorigPapier=sleutel;}
- // tabbladen
  if(!$('test-scherm').hidden)toonTest();
- if(!$('tab-machine').hidden){
-  $('live').innerHTML=AXES.map(k=>{
-   const hoek=((motorHoek(k)*180/Math.PI)%360+360)%360,m=pi?.motoren?.[k];
-   const r=m?m.freq/HARDWARE.stappen_per_omw[k]*60:0;   // echte snelheid op de Pi
-   return '<div class="motor '+k.toLowerCase()+'"><strong>Motor '+k+'</strong><b>'+fmt(hoek)+'°</b>'+fmt(r,2)+' tpm</div>';
-  }).join('');
-  $('home-staat').textContent=thuis?'✓ Machine staat in home':'Machine staat niet in home';
-  $('home-staat').className=thuis?'ok':'nee';
-  $('pen').textContent=s.penLocal?'Pen op papier: X '+fmt(s.penLocal.x)+' · Y '+fmt(s.penLocal.y)+' mm':'';
- }
+ if(scherm==='menu'){$('menu-melding').textContent=storing;return;}
+ if(scherm==='klaarzetten'){$('home-ja').disabled=!magStarten();$('home-melding').textContent=storing;return;}
+ const typt=scherm==='kies'&&paneel==='woord';
+ if(scherm==='kies'){
+  const fout=kiesFout||storing;
+  $('kies-melding').hidden=!fout;$('kies-melding').textContent=fout;
+  $('knop-teken').disabled=!pi||!!fout||(typt?!woord:!wachtFn&&!sim.pattern);
+ }else toonTeken();
+ $('patroon-naam').textContent=toonBak?'Bovenaanzicht':typt?woord.length+'/8 letters':naam();
+ $('duur').textContent=scherm==='kies'&&sim.pattern&&!wachtFn?'duurt ongeveer '+mmss(duur()):'';
+ const doek=$('papier'),sleutel=[sim.trace.length,sim.q.A,sim.q.B,sim.q.C,doek.clientWidth,doek.clientHeight].join();
+ if(toonBak)$('bak').innerHTML=bakSVG(sim);
+ else if(sleutel!==vorigPapier){paper.render(sim);tekenHomeMarkering(sim);vorigPapier=sleutel;}
 }
 
-// ---------- animatielus ----------
-const STAP=.01,BUDGET=25;
-let vorige=performance.now(),acc=0,laatst=0,vorigPapier='',gemeten=1;
+let laatst=0,vorigPapier='';
 function frame(nu){
- const dt=Math.min(Math.max(0,(nu-vorige)/1000),.1);vorige=nu;
- startVolgorde();homeVolgorde();uitVolgorde();naTekening();
- if(rit){ritVolgen();acc=0;tempo=1;gemeten=1;}  // de Pi speelt af: het scherm volgt alleen
- else if(sim.running||sim.homing){
-  acc+=dt;let gedaan=0;const einde=performance.now()+BUDGET;
-  while(acc>=STAP&&(sim.running||sim.homing)&&performance.now()<einde){sim.update(STAP);acc-=STAP;gedaan+=STAP;}
-  acc=Math.min(acc,STAP*2);
-  if(dt>0)gemeten+=(gedaan/dt-gemeten)*.05;
-  tempo=Math.min(1,gemeten);
- }else{acc=0;tempo=1;gemeten=1;}
- // de motoren krijgen het tijdstip waarop deze stand berekend werd, niet het tijdstip van versturen
- rekenTijd=nu/1000-acc;
+ startVolgorde();ritVolgen();naTekening();
  if(nu-laatst>=100){toon();laatst=nu;}
  if(!afgesloten)requestAnimationFrame(frame);
 }
-zetInHome();
-sim.message='Zet de pen met de hand in het midden van het papier en druk AAN';
-tekenPatronen();tekenWoord();tekenZelf(false);requestAnimationFrame(frame);
+zetInHome();toonScherm('menu');requestAnimationFrame(frame);
 })();
 </script>
 </body>
@@ -3438,11 +2885,11 @@ tekenPatronen();tekenWoord();tekenZelf(false);requestAnimationFrame(frame);
 def maak_pagina():
     return (PAGINA.replace("%SIMULATIE%", SIMULATIE)
             .replace("%KALIBRATIE%", json.dumps(laad_kalibratie()))
-            .replace("%KALPUNTEN%", json.dumps(KAL_PUNTEN))
             .replace("%PULS_CONFIG%", json.dumps({
                 "max_doel_freq": frequentie_limiet() * DOEL_MARGE,
                 "stappen_per_omw": {n: round(stappen_per_rad(n) * 2 * math.pi) for n in PINNEN},
                 "grenzen": MOTOR_GRENZEN,
+                "woord": WOORD,
             }))
             .replace("%SNELHEID%", json.dumps(SNELHEID))
             .replace("%TESTCODE%", json.dumps(TEST_CODES))
@@ -3450,10 +2897,11 @@ def maak_pagina():
 
 
 # ============================================================
-# AFSTELLEN: echte maten van de machine (tabblad Afstellen)
+# AFSTELLEN: echte maten van de machine
 # ============================================================
 
-# Bewaard naast dit bestand, zodat de maten een herstart overleven.
+# Staat dit bestand naast het programma, dan rekent MOTIO met die maten, bv.
+# {"radiusA": 65.2, "lengthB": 159.5}. Staat het er niet, dan met de standaardmaten.
 KALIBRATIE_BESTAND = os.path.join(os.path.dirname(os.path.abspath(__file__)), "motio_kalibratie.json")
 # Standaardmaten uit de simulator (mm). Afwijken mag tot 20 mm.
 KAL_STANDAARD = {"radiusA": 65, "radiusB": 65, "lengthA": 180, "lengthB": 160,
@@ -3477,13 +2925,6 @@ def laad_kalibratie():
             return schoon_kalibratie(json.load(f))
     except (OSError, ValueError):
         return {}
-
-
-def bewaar_kalibratie(data):
-    maten = schoon_kalibratie(data)
-    with open(KALIBRATIE_BESTAND, "w", encoding="utf-8") as f:
-        json.dump(maten, f, indent=1)
-    return maten
 
 
 # Meetpunten (afstand tot het midden in mm, hoek in graden; x rechts, y omlaag).
@@ -3525,7 +2966,7 @@ def kalibratieblad_svg():
              '<text x="0" y="118" font-size="3.6" text-anchor="middle">MOTIO kalibratieblad · '
              'hokje = 5 mm · x naar rechts, y naar beneden, zoals op het scherm</text>'
              '<text x="0" y="125" font-size="3.6" text-anchor="middle">Midden (+) op de as van het plateau, '
-             'rode 0°-lijn op de markering · pen in het midden · AAN · Afstellen → Start meting</text>')
+             'rode 0°-lijn op de markering · pen in het midden</text>')
     s.append('</svg>')
     return "\n".join(s)
 
@@ -3542,7 +2983,7 @@ browser = None
 
 
 # ============================================================
-# MOTOREN TESTEN: het losse testprogramma (Afsluiten → code TEST_CODE)
+# MOTOREN TESTEN: het losse testprogramma (Afsluiten → code uit TEST_CODES)
 # ============================================================
 # MOTIO geeft alle pinnen en PWM-kanalen vrij, start het testprogramma (DRIVERTEST, zit
 # onderaan in dit bestand) en neemt de motoren terug zodra het testprogramma gesloten is.
@@ -3676,17 +3117,10 @@ class Bediening(BaseHTTPRequestHandler):
                 antwoord = machine.bericht(data)
             elif self.path == "/api/stop":
                 antwoord = machine.noodstop()
-            elif self.path == "/api/test":
-                antwoord = machine.test(data)
             elif self.path == "/api/rit":
                 antwoord = machine.rit_bericht(data)
             elif self.path == "/api/servicetest":
                 antwoord = start_servicetest()
-            elif self.path == "/api/kalibratie":
-                try:
-                    antwoord = {"ok": True, "maten": bewaar_kalibratie(data)}
-                except OSError as fout:
-                    antwoord = {"ok": False, "fout": str(fout)}
             elif self.path == "/api/afsluiten":
                 ok = str(data.get("code")) == AFSLUIT_CODE
                 antwoord = {"ok": ok}
@@ -3725,7 +3159,7 @@ def geef_motoren_voorrang():
         print("Eigen processorkern niet gelukt:", fout)
     try:
         os.nice(-5)                               # lukt alleen met extra rechten; anders gewoon verder
-    except OSError:
+    except (AttributeError, OSError):         # os.nice bestaat niet op Windows
         pass
 
 
@@ -3755,7 +3189,7 @@ def open_browser(url):
                 [naam, "--kiosk", "--noerrdialogs", "--disable-infobars",
                  "--password-store=basic", url],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                preexec_fn=_browser_op_achtergrond)   # scherm op de andere kernen, lagere prioriteit
+                preexec_fn=None if os.name == "nt" else _browser_op_achtergrond)   # scherm op de andere kernen, lagere prioriteit
         except OSError:
             continue
     print(f"Chromium niet gevonden. Open zelf: {url}")
@@ -3786,7 +3220,7 @@ def test_omwenteling(naam):
 
 
 # ============================================================
-# DIAGNOSE:  python3 motio_touch.py --diagnose
+# DIAGNOSE:  python3 MotioMenu.py --diagnose
 # ============================================================
 # Laat elke motor apart een kwart toer draaien (rustig, zonder het scherm) en toont per
 # pin wat er ingesteld is. Zo zie je meteen welke motor of welke draad niet meewerkt.
@@ -3916,7 +3350,7 @@ def main():
         except ImportError:
             print("gpiozero niet gevonden: dit is geen Raspberry Pi (of gpiozero ontbreekt).")
             print("Op de Pi:      sudo apt install python3-gpiozero")
-            print("Op een laptop: python motio_touch.py --demo")
+            print("Op een laptop: python MotioMenu.py --demo")
             return
 
     # SIGTERM (bijvoorbeeld systemd stop) doorloopt dezelfde opruiming als Ctrl+C.
@@ -3959,9 +3393,9 @@ def main():
 #
 #   DEEL 5 · TESTPROGRAMMA (Afsluiten → code 9999)
 #
-#   Testbediening met dezelfde motorregeling en PWM als het tekenprogramma.
-#   MOTIO start het met:  python3 motio_touch.py --drivertest --boven
-#   Je kunt het ook zelf starten:  python3 motio_touch.py --drivertest
+#   Het losse testprogramma motio_drivertest.py, ongewijzigd ingebouwd.
+#   MOTIO start het met:  python3 MotioMenu.py --drivertest --boven
+#   Je kunt het ook zelf starten:  python3 MotioMenu.py --drivertest
 #
 # ############################################################
 
@@ -3969,7 +3403,7 @@ DRIVERTEST = r'''#!/usr/bin/env python3
 """
 MOTIO · drivertest voor de nieuwe DRV8825-drivers (Raspberry Pi 5, touchscreen).
 
-Gebruikt rechtstreeks de gedeelde motorregeling en hardware-PWM uit dev2.py:
+Gebruikt dezelfde bedrading en dezelfde hardware-PWM als dev2.py / motio.py:
   motor A: STEP GPIO12 (pin 32), DIR GPIO5  (pin 29)
   motor B: STEP GPIO13 (pin 33), DIR GPIO6  (pin 31)
   motor C: STEP GPIO18 (pin 12), DIR GPIO23 (pin 16)
@@ -3984,31 +3418,226 @@ Stop eerst dev2.py / motio.py: twee programma's kunnen de pinnen niet tegelijk g
 Afsluiten: knop "Afsluiten" of Esc.
 """
 import argparse
-import math
+import glob
 import os
+import subprocess
 import threading
 import time
 
-# De bediening hieronder gebruikt de motorcode bovenaan ditzelfde bestand.
-# MOTOR wordt door start_drivertest meegegeven; geen tweede GPIO/PWM-implementatie.
-PINNEN = MOTOR["PINNEN"]
-ENABLE, SLEEP = MOTOR["ENABLE"], MOTOR["SLEEP"]
-WAKKER_WACHT = MOTOR["WAKKER_WACHT"]
-MICROSTAPPEN = MOTOR["MICROSTAPPEN"]
-MAX_FREQ = MOTOR["MAX_FREQ"]
-VOLLE_STAPPEN = 360 / MOTOR["STAPHOEK"]
+# ---------------------------------------------------------------------------
+# Instellingen (zelfde als dev2.py)
+# ---------------------------------------------------------------------------
+PINNEN = {
+    "A": {"step": 12, "dir": 5},
+    "B": {"step": 13, "dir": 6},
+    "C": {"step": 18, "dir": 23},
+}
+ENABLE = 22               # één pin voor alle drivers; of een lijst, bv. [22, 27, 26]
+SLEEP = [17, 24, 25]      # SLP van driver A, B, C elk op een eigen pin (pin 11, 18, 22)
+WAKKER_WACHT = 0.002
+
+PWM_CHANNEL = {12: 0, 13: 1, 18: 2}
+PWM_ALT = {12: "a0", 13: "a0", 18: "a3"}
+PWM_CHIP = None            # None = automatisch zoeken
+
+VOLLE_STAPPEN = 200        # 1,8° per stap
+MICROSTAPPEN = {"A": 8, "B": 8, "C": 8}  # alles 1/8: M0=3,3 V, M1=3,3 V, M2=GND
+OMKEREN = {"A": False, "B": False, "C": False}
+
+REGEL_HZ = 100
+MIN_FREQ = 5               # stappen/s
+MAX_FREQ = 4000            # stappen/s (zelfde grens als dev2.py)
 
 
+# ---------------------------------------------------------------------------
+# Hardware-PWM (overgenomen uit dev2.py)
+# ---------------------------------------------------------------------------
+def zoek_pwm_chip():
+    if PWM_CHIP is not None:
+        pad = f"/sys/class/pwm/pwmchip{PWM_CHIP}"
+        return pad if os.path.isdir(pad) else None
+    for chip in sorted(glob.glob("/sys/class/pwm/pwmchip*")):
+        try:
+            apparaat = os.path.realpath(os.path.join(chip, "device"))
+            with open(os.path.join(chip, "npwm")) as f:
+                kanalen = int(f.read())
+        except (OSError, ValueError):
+            continue
+        if "98000.pwm" in apparaat and kanalen >= 3:
+            return chip
+    return None
+
+
+def zet_pin_op_pwm(pin):
+    try:
+        subprocess.run(["pinctrl", "set", str(pin), PWM_ALT[pin]],
+                       check=True, capture_output=True)
+        uit = subprocess.run(["pinctrl", "get", str(pin)],
+                             capture_output=True, text=True).stdout
+        return "PWM" in uit
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+
+class HardwarePWM:
+    """Stappulsen uit de PWM van de Pi: geen haperingen door Python."""
+
+    def __init__(self, chip, kanaal):
+        self.chip = chip
+        self.kanaal = kanaal
+        self.pad = f"{chip}/pwm{kanaal}"
+        if not os.path.isdir(self.pad):
+            self._schrijf(f"{chip}/export", kanaal)
+            for _ in range(50):
+                if os.access(f"{self.pad}/period", os.W_OK):
+                    break
+                time.sleep(0.02)
+        self._schrijf(f"{self.pad}/enable", 0)
+        with open(f"{self.pad}/period") as f:
+            self.periode_ns = int(f.read())
+        if self.periode_ns <= 0:
+            self.periode_ns = 10_000_000
+            self._schrijf(f"{self.pad}/period", self.periode_ns)
+            self._schrijf(f"{self.pad}/duty_cycle", self.periode_ns // 2)
+        self.aan = False
+        self.freq = 1e9 / self.periode_ns
+        self.teller = 0.0
+        self.sinds = time.monotonic()
+
+    def _schrijf(self, pad, waarde):
+        with open(pad, "w") as f:
+            f.write(str(waarde))
+
+    def _tel(self):
+        nu = time.monotonic()
+        if self.aan:
+            self.teller += (nu - self.sinds) * self.freq
+        self.sinds = nu
+
+    def verplaatsing(self):
+        self._tel()
+        n, self.teller = self.teller, 0.0
+        return n
+
+    def zet_snelheid(self, f):
+        self._tel()
+        nieuw = int(round(1e9 / f))
+        if nieuw >= self.periode_ns:
+            self._schrijf(f"{self.pad}/period", nieuw)
+            self._schrijf(f"{self.pad}/duty_cycle", nieuw // 2)
+        else:
+            self._schrijf(f"{self.pad}/duty_cycle", nieuw // 2)
+            self._schrijf(f"{self.pad}/period", nieuw)
+        self.periode_ns = nieuw
+        self.freq = 1e9 / nieuw
+
+    def start(self):
+        if not self.aan:
+            self._tel()
+            self._schrijf(f"{self.pad}/enable", 1)
+            self.aan = True
+
+    def stop(self):
+        if self.aan:
+            self._tel()
+            self._schrijf(f"{self.pad}/enable", 0)
+            self.aan = False
+
+    def sluit(self):
+        try:
+            self.stop()
+            self._schrijf(f"{self.chip}/unexport", self.kanaal)
+        except OSError:
+            pass
+
+
+class SimPWM(HardwarePWM):
+    def __init__(self):
+        self.aan = False
+        self.freq = 100.0
+        self.teller = 0.0
+        self.sinds = time.monotonic()
+
+    def zet_snelheid(self, f):
+        self._tel()
+        self.freq = float(f)
+
+    def start(self):
+        self._tel()
+        self.aan = True
+
+    def stop(self):
+        self._tel()
+        self.aan = False
+
+    def sluit(self):
+        pass
+
+
+class SimPin:
+    def __init__(self, waarde=False):
+        self.value = int(waarde)
+
+    def on(self):
+        self.value = 1
+
+    def off(self):
+        self.value = 0
+
+    def close(self):
+        pass
+
+
+def maak_uitgang(pin, sim, waarde=False):
+    if isinstance(pin, (list, tuple)):
+        return Groep([maak_uitgang(p, sim, waarde) for p in pin])
+    if sim:
+        return SimPin(waarde)
+    from gpiozero import OutputDevice
+    return OutputDevice(pin, initial_value=waarde)
+
+
+class Groep:
+    """Meerdere pinnen die altijd samen hetzelfde doen (bv. SLP van elke driver apart)."""
+    def __init__(self, delen):
+        self.delen = delen
+
+    def on(self):
+        for d in self.delen:
+            d.on()
+
+    def off(self):
+        for d in self.delen:
+            d.off()
+
+    def close(self):
+        for d in self.delen:
+            try:
+                d.close()
+            except Exception:
+                pass
+
+
+# ---------------------------------------------------------------------------
+# Eén as
+# ---------------------------------------------------------------------------
 class As:
-    """Alleen een adapter voor de testknoppen; de motorregeling is gedeeld."""
-
     def __init__(self, naam, machine, chip, sim):
         self.naam = naam
         self.m = machine
-        self.motor = MOTOR["As"](naam, chip)
-        self.motor.vmax = MOTOR["frequentie_limiet"]()
-        self.spr = round(self.motor.spr * 2 * math.pi)  # stappen per omwenteling voor de UI
+        self.spr = VOLLE_STAPPEN * MICROSTAPPEN[naam]   # stappen per omwenteling
+        step = PINNEN[naam]["step"]
+        if sim:
+            self.pwm = SimPWM()
+        else:
+            if chip is None or not zet_pin_op_pwm(step):
+                raise RuntimeError(f"GPIO{step}: hardware-PWM niet beschikbaar. "
+                                   "Controleer de PWM-overlay in /boot/firmware/config.txt.")
+            self.pwm = HardwarePWM(chip, PWM_CHANNEL[step])
+        self.dir = maak_uitgang(PINNEN[naam]["dir"], sim)
         self.lock = threading.Lock()
+        self.positie = 0.0     # stappen
+        self.v = 0.0           # stappen/s met teken
         self.bezig = False
         self.modus = "Stil"
         self._zacht = threading.Event()
@@ -4019,9 +3648,7 @@ class As:
         if self.bezig:
             return f"Motor {self.naam} draait al – eerst stoppen"
         if not self.m.drivers_aan:
-            melding = self.m.zet_drivers(True)
-            if not self.m.drivers_aan:
-                return melding
+            self.m.zet_drivers(True)
         self._zacht.clear()
         self._hard.clear()
         self.bezig = True
@@ -4036,52 +3663,76 @@ class As:
 
     def hard_stop(self):
         self._hard.set()
-        if self._draad and self._draad is not threading.current_thread():
+        if self._draad:
             self._draad.join(timeout=1)
-            if self._draad.is_alive():
-                raise RuntimeError(f"Motor {self.naam}: test stopt niet")
-        with self.lock:
-            self.motor.stop()
+        self.pwm.stop()
 
     def _lus(self, richting, totaal, continu):
-        fout = None
+        dt = 1 / REGEL_HZ
+        gedaan = 0.0
+        v = 0.0
         try:
-            MOTOR["test_beweging"](self.motor, richting, totaal, continu,
-                                   lambda: self.m.rpm, lambda: self.m.accel,
-                                   self._hard, self._zacht, self.lock)
-        except Exception as probleem:
-            fout = probleem
-        finally:
-            try:
+            hoog = (richting > 0) != OMKEREN[self.naam]
+            self.dir.on() if hoog else self.dir.off()
+            time.sleep(0.001)
+            while not self._hard.is_set():
+                stap = self.pwm.verplaatsing()
+                gedaan += stap
                 with self.lock:
-                    self.motor.stop()
-            except Exception as probleem:
-                fout = probleem
+                    self.positie += richting * stap
+                rest = None if continu else totaal - gedaan
+                if rest is not None and rest <= 0.5:
+                    break
+                doel = min(self.m.rpm / 60 * self.spr, MAX_FREQ)
+                a = self.m.accel / 60 * self.spr
+                if a <= 0:
+                    if self._zacht.is_set():
+                        break
+                    v = doel
+                elif self._zacht.is_set():
+                    v -= a * dt
+                    if v < MIN_FREQ:
+                        break
+                elif rest is not None and v * v / (2 * a) >= rest:
+                    v = v - a * dt              # afremmen voor het doel
+                elif v < doel:
+                    v = min(doel, v + a * dt)
+                else:
+                    v = max(doel, v - a * dt)
+                v = max(v, MIN_FREQ)
+                if rest is not None:
+                    v = min(v, max(MIN_FREQ, rest * REGEL_HZ))  # niet voorbij het doel
+                self.pwm.zet_snelheid(v)
+                self.pwm.start()
+                with self.lock:
+                    self.v = richting * v
+                self._hard.wait(dt)
+        except Exception as fout:
+            self.m.melding = f"Motor {self.naam}: {fout}"
+        finally:
+            self.pwm.stop()
+            stap = self.pwm.verplaatsing()
+            with self.lock:
+                self.positie += richting * stap
+                self.v = 0.0
             self.bezig = False
             self.modus = "Stil"
-        if fout is not None:
-            self.m.melding = f"Motor {self.naam}: {fout}"
-            self.m.hardware_fout = True
-            self.m.zet_drivers(False)
 
     def status(self):
         with self.lock:
-            self.motor.verplaatsing_bijwerken()
-            pos, v = self.motor.positie, self.motor.freq
+            pos, v = self.positie, self.v
         return {"graden": pos / self.spr * 360, "toer": pos / self.spr,
                 "stappen": round(pos), "rpm": v / self.spr * 60,
                 "bezig": self.bezig, "modus": self.modus}
 
     def nul(self):
         with self.lock:
-            if self.bezig:
-                self.m.melding = "Stop de motor voor je de positie op nul zet"
-            else:
-                self.motor.synchroniseer(0.0)
+            self.positie = 0.0
 
     def sluit(self):
         self.hard_stop()
-        self.motor.sluit()
+        self.pwm.sluit()
+        self.dir.close()
 
 
 # ---------------------------------------------------------------------------
@@ -4093,14 +3744,13 @@ class Machine:
         self.rpm = 10.0
         self.accel = 20.0      # tpm per seconde
         self.drivers_aan = False
-        self.hardware_fout = False
         self.melding = ""
-        chip = None if sim else MOTOR["zoek_pwm_chip"]()
+        chip = None if sim else zoek_pwm_chip()
         if not sim and chip is None:
             raise RuntimeError("Geen hardware-PWM gevonden (98000.pwm). "
                                "Controleer de PWM-overlay in /boot/firmware/config.txt.")
-        self.enable = MOTOR["maak_uitgang"](ENABLE, True)    # hoog = drivers uit
-        self.sleep = MOTOR["maak_uitgang"](SLEEP, False)     # laag = slapen
+        self.enable = maak_uitgang(ENABLE, sim, True)    # hoog = drivers uit
+        self.sleep = maak_uitgang(SLEEP, sim, False)     # laag = slapen
         self.assen = {}
         try:
             for naam in PINNEN:
@@ -4111,28 +3761,16 @@ class Machine:
 
     def zet_drivers(self, aan):
         if aan:
-            if self.hardware_fout:
-                return "Motorsturing geblokkeerd · herstart het testprogramma"
             self.sleep.on()
             time.sleep(WAKKER_WACHT)
             self.enable.off()
             self.drivers_aan = True
             return "Drivers aan · motoren houden vast"
+        for a in self.assen.values():
+            a.hard_stop()
+        self.enable.on()
+        self.sleep.off()
         self.drivers_aan = False
-        # Ook bij een mislukte PWM-write alle bruggen en alle assen uitschakelen.
-        acties = [("ENABLE", self.enable.on)]
-        acties += [(naam, as_.hard_stop) for naam, as_ in self.assen.items()]
-        acties.append(("SLEEP", self.sleep.off))
-        fouten = []
-        for naam, actie in acties:
-            try:
-                actie()
-            except Exception as fout:
-                fouten.append(f"{naam}: {fout}")
-        if fouten:
-            self.hardware_fout = True
-            self.melding = "; ".join(fouten) + " · herstart het testprogramma"
-            return self.melding
         return "Drivers uit · assen draaien vrij"
 
     def noodstop(self):
@@ -4257,8 +3895,8 @@ class App:
         kol.grid(row=1, column=0, sticky="nsew")
         kol.grid_columnconfigure(0, weight=1)
         sp = self.kaart(kol, "Snelheid (toeren/min)", 0)
-        self._schuif(sp, 0.01, MAX_FREQ * 60 / (VOLLE_STAPPEN * max(MICROSTAPPEN.values())),
-                     self.m.rpm, lambda v: setattr(self.m, "rpm", v), 0.01, resolutie=0.01)
+        self._schuif(sp, 1, MAX_FREQ * 60 // (VOLLE_STAPPEN * max(MICROSTAPPEN.values())),
+                     self.m.rpm, lambda v: setattr(self.m, "rpm", v), 1)
         ac = self.kaart(kol, "Acceleratie (tpm per s, 0 = geen)", 1)
         self._schuif(ac, 0, 100, self.m.accel, lambda v: setattr(self.m, "accel", v), 5)
 
@@ -4273,12 +3911,12 @@ class App:
         self.drv_tekst = tk.Label(dr, bg=CARD, fg=MUTED, font=self.fsmall, anchor="w")
         self.drv_tekst.pack(anchor="w", pady=(self.pad, 0))
 
-    def _schuif(self, ouder, lo, hi, waarde, actie, stap, resolutie=1):
+    def _schuif(self, ouder, lo, hi, waarde, actie, stap):
         tk = self.tk
         rij = tk.Frame(ouder, bg=CARD)
         rij.pack(fill="x")
         rij.grid_columnconfigure(1, weight=1)
-        sc = tk.Scale(rij, from_=lo, to=hi, orient="horizontal", resolution=resolutie,
+        sc = tk.Scale(rij, from_=lo, to=hi, orient="horizontal", resolution=1,
                       font=self.fb, bg=CARD, fg=FG, troughcolor=GREY,
                       activebackground=BLUE, highlightthickness=0, bd=0,
                       sliderrelief="flat", width=self.pad * 5,
@@ -4411,15 +4049,9 @@ if __name__ == "__main__":
 
 
 def start_drivertest():
-    """Start de testbediening met de motorcode en instellingen van dit bestand."""
-    global DEMO
+    """Voert het ingebouwde testprogramma uit, alsof het een apart bestand is."""
     sys.argv = ["motio_drivertest"] + [a for a in sys.argv[1:] if a != "--drivertest"]
-    DEMO = "--sim" in sys.argv
-    gedeeld = {naam: globals()[naam] for naam in (
-        "PINNEN", "ENABLE", "SLEEP", "WAKKER_WACHT", "MICROSTAPPEN", "STAPHOEK",
-        "MAX_FREQ", "As", "maak_uitgang", "zoek_pwm_chip", "frequentie_limiet", "test_beweging")}
-    exec(compile(DRIVERTEST, "motio_drivertest.py", "exec"),
-         {"__name__": "__main__", "MOTOR": gedeeld})
+    exec(compile(DRIVERTEST, "motio_drivertest.py", "exec"), {"__name__": "__main__"})
 
 
 

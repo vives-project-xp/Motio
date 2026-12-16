@@ -5,7 +5,7 @@
 - `Software/Simulator/tests/` – Node-tests (`*.test.js`) en exportscripts naar `exports/`.
 - `Software/Simulator/tests/cad/` – parametrisch bouwrecept per printonderdeel (uit de printmanifests), met schrijvers voor Fusion (script) en SolidCraft (`.sc`). Gebruikt door `tests/cad-parts.py`.
 - `Software/Simulator/exports/` – gegenereerde STL, STEP, SVG/DXF, manifests, Fusion-scripts en SolidCraft-ontwerpen.
-- `Software/Pi-Interface/`, `Software/TestCode/` – software voor de Raspberry Pi en losse testcode.
+- `Software/Pi-Interface/` – software voor de Raspberry Pi; alles zit in `MotioMenu.py`.
 - `Hardware/`, `Documentation/`, `Research/` – hardware-ontwerp, documentatie en onderzoek.
 
 ## Starten, bouwen, testen (vanuit `Software/Simulator`)
