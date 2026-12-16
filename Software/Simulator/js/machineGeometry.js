@@ -1,20 +1,138 @@
 (function () {
 'use strict';
 // Length mm, angle rad, time s, force N, mass kg; motor calculations convert to SI.
-const DEFAULT_CONFIG=Object.freeze({patternId:'flower5',wordText:'MOTIO',rpmA:.8,rpmB:-.425,rpmC:-1.8,phaseA:49.0031578912355,phaseB:154.84031330144893,phaseC:0,radiusA:65,radiusB:65,lengthA:180,lengthB:160,
- pivotAx:280,pivotAy:180,pivotBx:160,pivotBy:100,paperX:150,paperY:280,paperRadius:105,paperMargin:10,paperThickness:6,paperMass:.45,
- stiffenerThickness:0,hubHeight:5,hubRadius:9.5,hubBoltRadius:6.35,armHardwareMass:.03,crankDensity:1240,loadReserve:1.1,
- motorStepAngle:1.8,motorCurrent:1.68,motorVoltage:2.8,motorHoldingTorque:.36,motorWidth:42.3,motorLength:38,motorShaftDiameter:5,motorMountPitch:31,
- motorSupplyVoltage:24,motorDriveCurrent:1.68,motorStepsPerFullStep:8,motorCurveConditionsConfirmed:0,motorRadialLimit:28,motorRadialReference:20,motorAxialLimit:10,
- rodWidth:24,rodHeight:16,rodWall:3,materialE:1800,density:1240,crankWidth:24,crankHeight:6,rodZA:44,rodZB:65,crankZA:21,crankZB:30,
- baseX:0,baseY:0,baseWidth:358,baseHeight:404,baseThickness:6,bottomThickness:6,boxHeight:112,wallThickness:6,frameBraceX:8,paperZ:23,clearance:3,branch:-1,
+const DEFAULT_CONFIG=Object.freeze({
+ // Te tekenen figuur
+ patternId: 'flower5',
+ wordText: 'MOTIO',
+
+ // Toerental (rpm) en beginhoek (graden) van motor A, B en C
+ rpmA: .8,
+ rpmB: -.425,
+ rpmC: -1.8,
+ phaseA: 49.0031578912355,
+ phaseB: 154.84031330144893,
+ phaseC: 0,
+
+ // Krukken en armen: lengte tussen de draaipunten
+ radiusA: 65,
+ radiusB: 65,
+ lengthA: 180,
+ lengthB: 160,
+
+ // Plaats van motor A en B op de bovenplaat
+ pivotAx: 280,
+ pivotAy: 180,
+ pivotBx: 160,
+ pivotBy: 100,
+
+ // Papier en plateau (midden = motor C)
+ paperX: 150,
+ paperY: 280,
+ paperRadius: 105,
+ paperMargin: 10,
+ paperThickness: 6,
+ paperMass: .45,
+
+ // Naaf tussen motoras en kruk
+ stiffenerThickness: 0,
+ hubHeight: 5,
+ hubRadius: 9.5,
+ hubBoltRadius: 6.35,
+ armHardwareMass: .03,
+ crankDensity: 1240,
+ loadReserve: 1.1,
+
+ // Stappenmotor SY42STH38-1684A
+ motorStepAngle: 1.8,
+ motorCurrent: 1.68,
+ motorVoltage: 2.8,
+ motorHoldingTorque: .36,
+ motorWidth: 42.3,
+ motorLength: 38,
+ motorShaftDiameter: 5,
+ motorMountPitch: 31,
+
+ // Driver en toegelaten krachten op de motoras
+ motorSupplyVoltage: 24,
+ motorDriveCurrent: 1.68,
+ motorStepsPerFullStep: 8,
+ motorCurveConditionsConfirmed: 0,
+ motorRadialLimit: 28,
+ motorRadialReference: 20,
+ motorAxialLimit: 10,
+
+ // Armen (holle koker) en materiaal
+ rodWidth: 24,
+ rodHeight: 16,
+ rodWall: 3,
+ materialE: 1800,
+ density: 1240,
+
+ // Krukken en hoogtes boven de bovenplaat
+ crankWidth: 24,
+ crankHeight: 6,
+ rodZA: 44,
+ rodZB: 65,
+ crankZA: 21,
+ crankZB: 30,
+
+ // Kast
+ baseX: 0,
+ baseY: 0,
+ baseWidth: 358,
+ baseHeight: 404,
+ baseThickness: 6,
+ bottomThickness: 6,
+ boxHeight: 112,
+ wallThickness: 6,
+ frameBraceX: 8,
+ paperZ: 23,
+ clearance: 3,
+ branch: -1,
+
  // Direct 1:1 drive: motor and output have the same speed and direction.
  // Keep SIMV7 motion limits. The half-step datasheet curve cannot prove
  // capacity at these low speeds or with the default 1/8 driver setting.
- maxRPM:8,maxPaperRPM:16,acceleration:1,paperAcceleration:3,maxPenSpeed:120,maxPenAcceleration:150,
- dragForce:2,verticalForce:2,efficiency:.95,frictionAB:.025,frictionC:.03,rotorInertia:0.0000068,couplingInertia:0.0000005,penMass:.10,
- penDiameter:10,penMinDiameter:6,penMaxDiameter:12,holderRadius:14,jointRadius:20,jointShaftRadius:10,jointBoreRadius:6.5,
- conditionCaution:10,conditionCritical:100,transmissionCaution:.20,transmissionCritical:.05,parallelStop:.10,workspaceStep:10,testResolution:48,positionTolerance:.5,deflectionLimit:.5,reachAngle:-130});
+ // Bewegingslimieten
+ maxRPM: 8,
+ maxPaperRPM: 16,
+ acceleration: 1,
+ paperAcceleration: 3,
+ maxPenSpeed: 120,
+ maxPenAcceleration: 150,
+
+ // Krachten, wrijving, rendement en traagheid
+ dragForce: 2,
+ verticalForce: 2,
+ efficiency: .95,
+ frictionAB: .025,
+ frictionC: .03,
+ rotorInertia: 0.0000068,
+ couplingInertia: 0.0000005,
+ penMass: .10,
+
+ // Pen, penhouder en scharnier
+ penDiameter: 10,
+ penMinDiameter: 6,
+ penMaxDiameter: 12,
+ holderRadius: 14,
+ jointRadius: 20,
+ jointShaftRadius: 10,
+ jointBoreRadius: 6.5,
+
+ // Grenzen voor controles en berekeningen
+ conditionCaution: 10,
+ conditionCritical: 100,
+ transmissionCaution: .20,
+ transmissionCritical: .05,
+ parallelStop: .10,
+ workspaceStep: 10,
+ testResolution: 48,
+ positionTolerance: .5,
+ deflectionLimit: .5,
+ reachAngle: -130
+});
 const cache=new WeakMap();
 function normalize(input={}) {
  const c={...DEFAULT_CONFIG,...input};
