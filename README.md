@@ -74,4 +74,4 @@ VIVES Hogeschool · Bachelor Elektronica-ICT · Project Experience · academieja
 
 ## Poster
 
-<img src="./Documentation/assets/eind_poster_motio.png" height="auto" width="380">
+<img src="./Documentation/assets/eind_poster_motio2.png" height="auto" width="380">
